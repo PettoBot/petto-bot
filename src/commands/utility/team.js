@@ -1,6 +1,6 @@
 // i18n-ignore-file: Petto team operator command (English).
 const { SlashCommandBuilder } = require('discord.js');
-const { isTeam, teamReply } = require('../../utils/teamTools');
+const { teamReply } = require('../../utils/teamTools');
 const { register, buildPage } = require('../../utils/pager');
 const { languageOf } = require('../../i18n');
 const { isCommonWord } = require('../../utils/commonWords');
@@ -164,7 +164,7 @@ module.exports = {
   team: {
     summary: 'Lists every team tool by area with what it does and how to type it (read from the commands themselves), or one tool in detail: `!team <command>`.',
     usage: ['!team', '!team <command>'],
-    who: 'owner and developers',
+    who: 'registered Petto team members',
     area: 'bot',
     examples: ['!team', '!team blacklist', '!team premiumadmin'],
     answers: 'a card with the tools grouped by area (turn the pages with the buttons, only you can press them), or the details of one tool',
@@ -181,7 +181,7 @@ module.exports = {
     .addStringOption((option) => option.setName('command').setDescription('A team tool to see in detail').setRequired(false)),
 
   async execute(interaction) {
-    if (!isTeam(interaction.user?.id)) return undefined;
+    if (!await require('../../utils/userPrefixAccess').inTeamDirectory(String(interaction.user?.id ?? ''))) return undefined;
     activeClient = interaction.client;
     const wanted = String(interaction.options?.getString?.('command') ?? '').trim();
     if (wanted) {

@@ -175,7 +175,7 @@ module.exports = {
   'cmd.utility.globalranking.on.desc': 'Show your name and avatar in the ranking again.',
   'cmd.utility.globalranking.off.desc': 'Hide yourself from the ranking.',
   'cmd.utility.globalranking.status.desc': 'See if you are in the ranking.',
-  'cmd.utility.guilddebug.desc': 'Private control: diagnostics for a server (the Petto team, in the diagnostics server only).',
+  'cmd.utility.guilddebug.desc': 'Private control: server diagnostics for registered Petto team members.',
   'cmd.utility.guilddebug.info.desc': 'Check membership, permissions, database config, welcome and logs.',
   'cmd.utility.guilddebug.info.opt.guild_id.desc': 'Guild ID to inspect',
   'cmd.utility.guilddebug.send.desc': 'Send a controlled test message through Petto.',

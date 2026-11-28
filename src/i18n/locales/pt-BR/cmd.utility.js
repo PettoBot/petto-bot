@@ -165,7 +165,7 @@ module.exports = {
   'cmd.utility.globalranking.on.desc': 'Mostre de novo seu nome e avatar no ranking.',
   'cmd.utility.globalranking.off.desc': 'Esconda-se do ranking.',
   'cmd.utility.globalranking.status.desc': 'Veja se você aparece no ranking.',
-  'cmd.utility.guilddebug.desc': 'Controle privado: diagnóstico de um servidor (a equipe do Petto, só no servidor de diagnóstico).',
+  'cmd.utility.guilddebug.desc': 'Controle privado: diagnóstico de servidores para membros cadastrados da equipe do Petto.',
   'cmd.utility.guilddebug.info.desc': 'Verifique participação, permissões, configuração no banco de dados, boas-vindas e registros.',
   'cmd.utility.guilddebug.info.opt.guild_id.desc': 'ID do servidor a inspecionar',
   'cmd.utility.guilddebug.send.desc': 'Envie uma mensagem de teste controlada pelo Petto.',
