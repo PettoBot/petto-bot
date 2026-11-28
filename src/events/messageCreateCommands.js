@@ -30,7 +30,18 @@ const { findTrigger } = require('../utils/codeTriggers');
 const { peekGuildLanguage, t, formatDecimal } = require('../i18n');
 const guildPrefixes = require('../utils/guildPrefixes');
 const { isCommonWord } = require('../utils/commonWords');
-const { isHiddenFrom, isHiddenWordFor } = require('../utils/hiddenCommands');
+const { isHiddenFrom, isHiddenWordFor, commandOfWord } = require('../utils/hiddenCommands');
+// The team directory authorizes the team index and diagnostics; other tools retain their own operator checks.
+async function hiddenFor(command, userId) {
+  if (['team', 'guilddebug'].includes(command?.data?.name)) return !await require('../utils/userPrefixAccess').inTeamDirectory(String(userId ?? ''));
+  return isHiddenFrom(command, userId);
+}
+async function hiddenWordFor(client, word, userId) {
+  const command = commandOfWord(client, word);
+  if (['team', 'guilddebug'].includes(command?.data?.name)) return hiddenFor(command, userId);
+  if (!isHiddenWordFor(client, word, userId)) return false;
+  return hiddenFor(command, userId);
+}
 // Loaded when a message comes in: it reaches for the configuration and the database, which the checks do without.
 const activeUserPrefix = async (...args) => require('../utils/userPrefixAccess').activeUserPrefix(...args);
 
@@ -123,7 +134,7 @@ function setCachedPrefix(guildId, prefixes) {
 function knownNameChecker(client, guildId, userId = null) {
   return async (name) => {
     // A word of a command that is hidden everywhere (`/music`) is not a command for anybody outside the Petto team: `petto play` is chat.
-    if (isHiddenWordFor(client, name, userId)) return false;
+    if (await hiddenWordFor(client, name, userId)) return false;
     // `/me` is a command, but also Spanish for "me": `petto me ayudas` is chat. With a symbol prefix (`!me`) it is the command.
     if (client.commands?.has(name)) return !isCommonWord(name);
     // An everyday word (`is`, `si`, `um`) that is also a short alias is a command with a symbol prefix (`!is`) but chat after a word
@@ -278,7 +289,7 @@ async function isCommandMessage(message) {
   if (!parsed) return false;
   const name = parsed.commandName;
   // The words of a command hidden everywhere are not commands for everybody outside the team (another bot's `!play` is just a message).
-  if (isHiddenWordFor(message.client, name, message.author.id)) return false;
+  if (await hiddenWordFor(message.client, name, message.author.id)) return false;
   if (message.client.commands?.has(name) || message.client.commandAliases?.has(name) || message.client.commandRoutes?.has(name)) return true;
   const alias = await commandAliasesDb.get(message.guild.id, name).catch(() => null);
   return Boolean(alias);
@@ -330,7 +341,7 @@ module.exports = {
     // A short alias (`!is`) never takes a word from the server: an alias or a custom command the server wrote with that word wins.
     // A word of a command hidden everywhere (`/music`: `!music`, `!play`, `!skip`...) is not a command for anybody outside the Petto team: like a short alias it
     // gives way to a word the server chose, and otherwise the message is not a command at all (no answer, not even "unknown command").
-    let hiddenWord = isHiddenWordFor(message.client, commandName, message.author.id);
+    let hiddenWord = await hiddenWordFor(message.client, commandName, message.author.id);
     const shortRoute = message.client.commandRoutes?.get(commandName)?.short || message.client.commandRoutes?.get(commandName)?.yieldsToServer ? message.client.commandRoutes.get(commandName) : null;
     const serverOwnsIt = (shortRoute || hiddenWord) ? await serverUsesWord(message.guild.id, commandName) : false;
     if (hiddenWord && !serverOwnsIt) {
@@ -386,7 +397,7 @@ module.exports = {
     const hiddenAutomodControl = Boolean(automodControlAction && automodControlAction !== 'invalid');
     if (hiddenAutomodControl) argText = `control ${automodControlAction}`;
     // The same for a way in that was not the typed word (a server alias, a first word sent on): a hidden command does not exist for the people outside the team.
-    if (isHiddenFrom(command, message.author.id)) { command = null; hiddenWord = true; }
+    if (await hiddenFor(command, message.author.id)) { command = null; hiddenWord = true; }
     // Slash-only commands can open native Discord modals and must not be
     // executed through the pseudo-interaction used by prefix commands.
     if (command?.slashOnly) return;

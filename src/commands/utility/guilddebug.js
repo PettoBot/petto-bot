@@ -1,4 +1,4 @@
-// i18n-ignore-file: Petto team diagnostic command (prefix only, private diagnostics server only).
+// i18n-ignore-file: Petto team diagnostic command (prefix only, registered team members).
 const { MessageFlags, PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const guildPrefixes = require('../../utils/guildPrefixes');
 const database = require('../../db/database');
@@ -7,12 +7,10 @@ const { getConfig: getMemberEventsConfig } = require('../../db/memberEvents');
 const { textCard } = require('../../utils/caseCard');
 const { EMOJI } = require('../../utils/emojis');
 const { sendDm } = require('../../utils/dmOrigin');
-const { isTeam } = require('../../utils/teamTools');
 const guildBlacklist = require('../../db/guildBlacklist');
 const { getGuildPremium } = require('../../db/premium');
 
-const DIAGNOSTIC_GUILD_ID = '1502171756113432607';
-// A prefix reply is a plain message (the Ephemeral flag means nothing there), and it only works in the private diagnostics server.
+// Prefix replies are visible in the channel; access is limited to the registered team.
 const V2_EPHEMERAL = MessageFlags.IsComponentsV2;
 const GREEN = 0xa5ea7a;
 const RED = 0xfe6465;
@@ -229,7 +227,8 @@ async function sendToGuild(interaction) {
   if (!channel.isTextBased?.() || !channel.isSendable?.()) return replyCard(interaction, `${EMOJI.DENY} \`${channel.id}\` is not a sendable text channel.`, RED);
   if (!permissions.ViewChannel || !permissions.SendMessages) return replyCard(interaction, `${EMOJI.DENY} I cannot send in <#${channel.id}>. ${permissionLine(permissions)}`, RED);
 
-  const sent = await channel.send({ content: message, allowedMentions: { parse: [] } });
+  const files = [...(interaction.rawMessage?.attachments?.values?.() ?? [])].slice(0, 10).map((file) => ({ attachment: file.url, name: file.name || 'attachment' }));
+  const sent = await channel.send({ content: message, ...(files.length ? { files } : {}), allowedMentions: { parse: [] } });
   return replyCard(interaction, `${EMOJI.APPROVE} Sent the test message to <#${channel.id}> in **${shorten(guild.name)}**.\nMessage ID: \`${sent.id}\``, GREEN);
 }
 
@@ -242,7 +241,8 @@ async function dmGuildOwner(interaction) {
   const owner = await guild.fetchOwner().catch(() => null);
   if (!owner?.user) return replyCard(interaction, `${EMOJI.DENY} I could not fetch the owner of **${shorten(guild.name)}**.`, RED);
 
-  const sent = await sendDm(owner.user, { content: message, allowedMentions: { parse: [] } }, { guild: null, kind: 'team' });
+  const files = [...(interaction.rawMessage?.attachments?.values?.() ?? [])].slice(0, 10).map((file) => ({ attachment: file.url, name: file.name || 'attachment' }));
+  const sent = await sendDm(owner.user, { content: message, ...(files.length ? { files } : {}), allowedMentions: { parse: [] } }, { guild: null, kind: 'team' });
   return replyCard(interaction, `${EMOJI.APPROVE} Sent a DM to the owner of **${shorten(guild.name)}** (\`${owner.id}\`).\nMessage ID: \`${sent.id}\``, GREEN);
 }
 
@@ -258,21 +258,23 @@ module.exports = {
   hiddenFromHelp: true,
   hiddenEverywhere: true,
   teamOnly: true,
-  diagnosticGuildId: DIAGNOSTIC_GUILD_ID,
-  // The message takes every word left (`!guilddebug send <server id> hello there --channel <channel id>`).
-  prefixGreedyStringOptions: { send: 'message', 'dm-owner': 'message' },
+  // Keep the author's original line breaks and punctuation; the first word is the target guild.
+  prefixRawOptions: Object.fromEntries(['send', 'dm-owner'].map((action) => [action, (text) => {
+    const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(String(text ?? '').trim());
+    return { guild_id: match?.[1] ?? null, message: match?.[2] ?? null };
+  }])),
   team: {
-    summary: 'Diagnostics of a server (only in the private diagnostics server): shard, members, owner, join date, features, Premium, blacklist status, permissions of Petto, database row, welcome and log routes. Also sends a test message or a DM to its owner (no mentions).',
+    summary: 'Diagnostics of a server: shard, members, owner, join date, features, Premium, blacklist status, permissions of Petto, database row, welcome and log routes. Also sends a test message or a DM to its owner (no mentions).',
     usage: ['!guilddebug info <server id>', '!guilddebug send <server id> <message> [--channel <channel id>]', '!guilddebug dm-owner <server id> <message>'],
-    who: 'owner and developers (in the diagnostics server only)',
+    who: 'registered Petto team members in any server where Petto is present',
     area: 'servers',
     examples: ['!guilddebug info 123456789012345678', '!guilddebug send 123456789012345678 test from Petto --channel 223456789012345678'],
-    answers: 'one card with the data (or what was sent and its message ID); in any other server it says it is unavailable there',
+    answers: 'one card with the data (or what was sent and its message ID)',
     dangers: '`send` and `dm-owner` really send a message to a server or to its owner (never with pings).',
   },
   data: new SlashCommandBuilder()
     .setName('guilddebug')
-    .setDescription('Private control: diagnostics for a server (the Petto team, in the diagnostics server only).')
+    .setDescription('Private control: server diagnostics for the Petto team.')
     .setDMPermission(false)
     .addSubcommand((subcommand) => subcommand
       .setName('info')
@@ -292,10 +294,7 @@ module.exports = {
 
   async execute(interaction) {
     // Nobody outside the team gets an answer (the message handler does not even run it for them: this is the second lock).
-    if (!isTeam(interaction.user?.id)) return undefined;
-    if (interaction.guildId !== DIAGNOSTIC_GUILD_ID) {
-      return replyCard(interaction, `${EMOJI.DENY} This private diagnostic command is unavailable here.`, RED);
-    }
+    if (!await require('../../utils/userPrefixAccess').inTeamDirectory(String(interaction.user?.id ?? ''))) return undefined;
 
     await interaction.deferReply({ flags: V2_EPHEMERAL });
     const subcommand = interaction.options.getSubcommand();

@@ -51,7 +51,8 @@ patch('src/db/premium.js', {
 patch('src/jobs/premiumRoleJob.js', { syncPremiumRoleForUser: async () => {} });
 patch('src/db/guildDepartures.js', { clear: async () => { order.push('side:departures.clear'); }, mark: async () => { order.push('side:departures.mark'); } });
 patch('src/utils/sharedCooldown.js', { getRemainingCooldownShared: async () => 0 });
-patch('src/utils/userPrefixAccess.js', { activeUserPrefix: async () => null });
+const registeredTeam = new Set();
+patch('src/utils/userPrefixAccess.js', { activeUserPrefix: async () => null, inTeam: async (id) => registeredTeam.has(id), inTeamDirectory: async (id) => registeredTeam.has(id) });
 patch('src/utils/codeTriggers.js', { findTrigger: async () => null });
 patch('src/utils/codeCommands.js', { runCodeCommand: async () => true });
 patch('src/logging/extraLog.js', { logCommandUse() {} });
@@ -65,6 +66,7 @@ patch('src/utils/guildOpsAlerts.js', { sendGuildNotice: async (client, options) 
 let noticeResult = () => ({ ok: true, deliveryType: 'owner_dm', channel: null });
 
 const config = require('../src/config');
+registeredTeam.add(DEV); registeredTeam.add(config.ownerId);
 config.opsChannels.general = '555000000000000001';
 config.supportGuildId = '444000000000000001';
 const { loadCommands, collectCommandData } = require('../src/handlers/commandHandler');
@@ -171,14 +173,14 @@ const dump = (value) => JSON.stringify(typeof value === 'string' ? value : [...(
 let seq = 0;
 let scriptedClicks = []; // [{ user, which: 'yes' | 'no' }] for the next confirmation
 let clickLog = null;
-async function send(content, { as = ANA, perms = 0n, guild = null } = {}) {
+async function send(content, { as = ANA, perms = 0n, guild = null, attachments = new Map() } = {}) {
   const sent = [];
   seq += 1;
   const here = guild ?? { id: `9${String(seq).padStart(17, '0')}`, name: 'Petto Test', members: { cache: new Map(), fetch: async () => new Map() }, channels: { cache: new Map() }, roles: { cache: new Map() } };
   const message = {
     content, author: { id: as, bot: false, username: 'tester', displayAvatarURL: () => null }, guild: here, guildId: here.id, client,
     member: { id: as, guild: { ownerId: '1' }, permissions: new PermissionsBitField(perms), roles: { cache: new Map(), highest: { position: 1 } } },
-    mentions: { users: new Map(), roles: new Map(), channels: new Map(), members: new Map() }, attachments: new Map(), reference: null,
+    mentions: { users: new Map(), roles: new Map(), channels: new Map(), members: new Map() }, attachments, reference: null,
     channel: { id: '5', sendTyping: async () => { sent.push('typing'); }, send: async (payload) => { sent.push(dump(payload)); return {}; } },
     reply: async (payload) => {
       sent.push(dump(payload));
@@ -761,11 +763,19 @@ const reset = () => { order.length = 0; dms.length = 0; channelSends.length = 0;
   const debug = cmd('guilddebug');
   assert.ok(debug.prefixOnly && debug.teamOnly && debug.hiddenEverywhere && debug.hiddenFromHelp && !debug.privateGuildId && !debug.slashOnly, '!guilddebug is a prefix-only team tool: no private-server registration, no slash command');
   assert.ok(!collectCommandData().some((json) => json.name === 'guilddebug') && !require('../src/handlers/commandHandler').collectPrivateGuildCommandData().length, 'nothing is registered anywhere for it');
-  const diagnosticHere = { id: debug.diagnosticGuildId, name: 'Diagnostics', members: { cache: new Map(), fetch: async () => new Map() }, channels: { cache: new Map() }, roles: { cache: new Map() } };
+  const diagnosticHere = { id: '1502171756113432607', name: 'Diagnostics', members: { cache: new Map(), fetch: async () => new Map() }, channels: { cache: new Map() }, roles: { cache: new Map() } };
   assert.deepEqual((await send(`!guilddebug info ${debugGuild.id}`, { as: ANA, guild: diagnosticHere })).sent, [], 'a member gets no answer in the diagnostics server');
   assert.equal((await send(`!guilddebug info ${debugGuild.id}`, { as: ANA, guild: diagnosticHere })).typed, false, 'not even typing');
   const outside = await send(`!guilddebug info ${debugGuild.id}`, { as: DEV });
-  assert.ok(/unavailable here/.test(outside.sent.join('')), 'the private-server rule is kept: elsewhere the team is told it is unavailable');
+  assert.ok(/Guild diagnostics/.test(outside.sent.join('')), 'an operator can inspect a server from another guild');
+  registeredTeam.add(ADMIN);
+  assert.ok(/Guild diagnostics/.test((await send(`!guilddebug info ${debugGuild.id}`, { as: ADMIN })).sent.join('')), 'a registered team member can use diagnostics from another server');
+  assert.ok((await send('!team', { as: ADMIN })).sent.length, 'a registered team member can open the team index');
+  assert.deepEqual((await send(`!guilddebug info ${debugGuild.id}`, { as: ANA })).sent, [], 'an unregistered member remains blocked');
+  registeredTeam.delete(ADMIN);
+  registeredTeam.delete(DEV);
+  assert.deepEqual((await send(`!guilddebug info ${debugGuild.id}`, { as: DEV })).sent, [], 'an operator not in the team directory is also blocked');
+  registeredTeam.add(DEV);
   for (const who of [DEV, config.ownerId]) {
     const info = await send(`!guilddebug info ${debugGuild.id}`, { as: who, guild: diagnosticHere });
     const shown = info.sent.join('\n'); if (process.env.DBG) console.log(shown);
@@ -776,6 +786,14 @@ const reset = () => { order.length = 0; dms.length = 0; channelSends.length = 0;
   const sendResult = await send(`!guilddebug send ${debugGuild.id} hello from the team --channel 660000000000009995`, { as: DEV, guild: diagnosticHere });
   assert.ok(sendResult.sent.length >= 1, '!guilddebug send answers the team');
   assert.deepEqual((await send(`!guilddebug send ${debugGuild.id} hello`, { as: ANA, guild: diagnosticHere })).sent, [], 'and nothing to a member');
+  let delivered;
+  debugGuild.fetchOwner = async () => ({ id: debugGuild.ownerId, user: { id: debugGuild.ownerId, send: async (payload) => { delivered = payload; return { id: 'dm-id' }; } } });
+  const image = { url: 'https://cdn.discordapp.com/attachments/1/2/notice.png', name: 'notice.png' };
+  const dm = await send(`!guilddebug dm-owner ${debugGuild.id} Hello there\nSecond line\n-# Regards`, { as: DEV, guild: diagnosticHere, attachments: new Map([['image', image]]) });
+  assert.ok(dm.sent.join('').includes('Sent a DM'), 'the team gets a receipt');
+  assert.ok(delivered.content.includes('Hello there\nSecond line\n-# Regards'), 'newlines and Markdown survive the prefix parser');
+  assert.deepEqual(delivered.files, [{ attachment: image.url, name: image.name }], 'the attached image goes with the message');
+  assert.deepEqual(delivered.allowedMentions, { parse: [] }, 'the forwarded message cannot ping');
 
   // ============================================================================================== the owner-only Premium actions: !premiumadmin and the old !premium words
   reset();
