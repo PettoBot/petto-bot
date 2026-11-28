@@ -65,7 +65,7 @@ export function registerGlobalLeaderboardRoutes(app: HttpApp, { isAuthorized, li
       const result = board === 'xp' ? await globalXpBoard(page, userId) : await richestBoard(page, userId);
       result.rows = await withProfiles(client, result.rows);
       result.topThree = await withProfiles(client, result.topThree);
-      res.set('Cache-Control', 'private, max-age=30');
+      res.set('Cache-Control', 'private, max-age=30'); // i18n-ignore: HTTP Cache-Control directive
       return res.json({ ok: true, board, page, pageSize: PAGE_SIZE, ...result });
     } catch (error) {
       const logger = require('../utils/logger') as { error: (message: string, error?: unknown) => void };
