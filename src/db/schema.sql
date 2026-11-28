@@ -1629,6 +1629,21 @@ where voice_notify_message = '{EMOJI} {user} reached voice level **{level}**!';
 
 alter table level_config enable row level security;
 
+-- Account-wide chat XP is separate from per-server leveling: it has no server rewards, announcements, voice XP, or custom rank cards.
+-- The public-ranking choice belongs to the Discord user and defaults to visible, as they requested.
+create table if not exists global_level_users (
+  user_id text primary key,
+  xp bigint not null default 0 check (xp >= 0),
+  display_name text,
+  avatar_url text,
+  show_on_leaderboard boolean not null default true,
+  last_awarded_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_global_level_users_board on global_level_users(xp desc, user_id) where show_on_leaderboard = true;
+create index if not exists idx_global_level_users_award_cooldown on global_level_users(last_awarded_at);
+
 create table if not exists level_users (
   guild_id   text not null references guilds(guild_id) on delete cascade,
   user_id    text not null,
