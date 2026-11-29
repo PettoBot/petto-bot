@@ -5644,3 +5644,103 @@ create table if not exists streak_awards (
   primary key (guild_id, user_id, days)
 );
 alter table streak_awards enable row level security;
+
+-- Each server's independent economy. It never touches the global ceramos wallets.
+create table if not exists server_economy_config (
+  guild_id text primary key references guilds(guild_id) on delete cascade,
+  enabled boolean not null default false,
+  settings jsonb not null default '{}'::jsonb,
+  updated_by text,
+  updated_at timestamptz not null default now()
+);
+create table if not exists server_economy_balances (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  user_id text not null,
+  wallet bigint not null default 0 check (wallet >= 0),
+  bank bigint not null default 0 check (bank >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (guild_id, user_id)
+);
+create table if not exists server_economy_ledger (
+  id bigserial primary key,
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  user_id text not null,
+  delta_wallet bigint not null default 0,
+  delta_bank bigint not null default 0,
+  reason text not null check (char_length(reason) between 1 and 80),
+  actor_id text,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_server_economy_ledger_guild_date on server_economy_ledger(guild_id, created_at desc);
+create index if not exists idx_server_economy_ledger_user_date on server_economy_ledger(guild_id, user_id, created_at desc);
+create table if not exists server_economy_shop_items (
+  id bigserial primary key,
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  description text not null default '' check (char_length(description) <= 300),
+  category text not null default 'General' check (char_length(category) between 1 and 40),
+  price bigint not null check (price between 1 and 1000000000000),
+  role_id text,
+  stock integer check (stock is null or stock >= 0),
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (guild_id, name)
+);
+alter table server_economy_shop_items add column if not exists category text not null default 'General';
+create table if not exists server_economy_coupons (
+  id bigserial primary key,
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  code text not null check (char_length(code) between 3 and 24),
+  discount_percent integer not null check (discount_percent between 1 and 90),
+  max_uses integer check (max_uses is null or max_uses > 0),
+  used_count integer not null default 0 check (used_count >= 0),
+  expires_at timestamptz,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique(guild_id, code)
+);
+create table if not exists server_economy_coupon_uses (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  coupon_id bigint not null references server_economy_coupons(id) on delete cascade,
+  user_id text not null,
+  used_at timestamptz not null default now(),
+  primary key(guild_id,coupon_id,user_id)
+);
+create index if not exists idx_server_economy_coupons_guild on server_economy_coupons(guild_id, enabled, id desc);
+create index if not exists idx_server_economy_shop_guild on server_economy_shop_items(guild_id, enabled, id);
+create table if not exists server_economy_cooldowns (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  user_id text not null,
+  action text not null,
+  next_at timestamptz not null,
+  primary key (guild_id, user_id, action)
+);
+create table if not exists server_economy_inventory (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  user_id text not null,
+  item_id bigint not null references server_economy_shop_items(id) on delete cascade,
+  quantity integer not null default 1 check (quantity > 0),
+  purchased_at timestamptz not null default now(),
+  primary key (guild_id, user_id, item_id)
+);
+create table if not exists server_economy_drops (
+  id text primary key,
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  channel_id text not null,
+  message_id text,
+  amount bigint not null check (amount >= 0),
+  expires_at timestamptz not null,
+  claimed_by text,
+  claimed_at timestamptz
+);
+create index if not exists idx_server_economy_drops_guild_expiry on server_economy_drops(guild_id, expires_at desc);
+alter table server_economy_config enable row level security;
+alter table server_economy_balances enable row level security;
+alter table server_economy_ledger enable row level security;
+alter table server_economy_shop_items enable row level security;
+alter table server_economy_coupons enable row level security;
+alter table server_economy_coupon_uses enable row level security;
+alter table server_economy_cooldowns enable row level security;
+alter table server_economy_inventory enable row level security;
+alter table server_economy_drops enable row level security;
