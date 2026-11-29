@@ -62,6 +62,7 @@ const { registerGuildLanguageRoute } = require('./languageRoutes');
 const { refreshGuildPanels } = require('../utils/panelRefresh');
 const { registerPublicLeaderboardRoute } = require('./publicLeaderboard');
 const { registerGlobalLeaderboardRoutes } = require('./globalLeaderboard');
+const { registerServerEconomyRoutes } = require('./serverEconomyRoutes');
 const { registerFeedbackBoardRoutes } = require('./feedbackBoardRoutes');
 const { listVariables } = require('../utils/embedVariableRegistry');
 const { renderPollRequest } = require('../utils/pollApi');
@@ -1025,6 +1026,7 @@ function startServer(client) {
     const routePublicGuild = linkHub ? (req, res, guildId) => linkLib.routeGuildRequest(linkHub, linkOwnerOf, req, res, guildId) : null;
     registerPublicLeaderboardRoute(app, { isAuthorized: dashboardAuthorized, limiter: dashboardDatabaseRateLimiter, client, routeGuild: routePublicGuild });
     registerGlobalLeaderboardRoutes(app, { isAuthorized: dashboardAuthorized, limiter: dashboardDatabaseRateLimiter, client });
+    registerServerEconomyRoutes(app, { authorize: dashboardCardAccess, limiter: dashboardDatabaseRateLimiter });
     // The feedback board of the website: publish, redraw and delete the Discord card of a post.
     registerFeedbackBoardRoutes(app, { isAuthorized: dashboardAuthorized, limiter: dashboardDatabaseRateLimiter, client });
 
