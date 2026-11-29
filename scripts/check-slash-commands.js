@@ -9,6 +9,7 @@ const {
   ApplicationCommandType, ApplicationCommandOptionType, SlashCommandBuilder, ContextMenuCommandBuilder,
 } = require('discord.js');
 const { collectCommandData, collectGuildCommandData, findCommandFiles, COMMANDS_DIR, isSlashCommand } = require('../src/handlers/commandHandler');
+const posixPath = (file) => file.replaceAll('\\', '/');
 
 // The interaction actions (hug, pat, slap...) are all subcommands of the one command /action (Discord allows 100 slash commands, and
 // every action used to be its own); everything else is listed by name. A change here is a change of what members see in
@@ -68,7 +69,7 @@ const EXPECTED_TOTAL = ROLEPLAY + ESSENTIAL.length + CONTEXT_MENUS.length;
 const registered = collectCommandData();
 const guildSet = collectGuildCommandData();
 const chat = registered.filter((json) => (json.type ?? 1) === ApplicationCommandType.ChatInput);
-const roleplay = new Set(findCommandFiles(COMMANDS_DIR).filter((file) => file.includes('/roleplay/')).map((file) => require(file).data.name));
+const roleplay = new Set(findCommandFiles(COMMANDS_DIR).filter((file) => posixPath(file).includes('/roleplay/')).map((file) => require(file).data.name));
 // Discord's limits for one command, from its documentation (docs.discord.com/developers/interactions/application-commands).
 const LIMITS = { chatCommands: 100, perLevel: 25, nameLength: 32, descriptionLength: 100, commandSize: 8000 };
 
@@ -178,7 +179,7 @@ assert.deepEqual(problems, [], `Slash commands Discord would refuse:\n${problems
 // The builders of discord.js validate each command again when its JSON is made (names, lengths, required before optional).
 for (const file of findCommandFiles(COMMANDS_DIR)) {
   const command = require(file);
-  if (!isSlashCommand(command, file.includes('/roleplay/') ? 'roleplay' : undefined)) continue;
+  if (!isSlashCommand(command, posixPath(file).includes('/roleplay/') ? 'roleplay' : undefined)) continue;
   assert.ok(command.data instanceof SlashCommandBuilder || typeof command.data.toJSON === 'function', `${command.data.name} has a builder`);
   assert.doesNotThrow(() => command.data.toJSON(), `${command.data.name} builds`);
 }
@@ -212,7 +213,7 @@ for (const sub of embedLeaves) {
   if (option) assert.equal(option.autocomplete, true, `/embed ${sub.name} lists the saved embeds as they are typed`);
 }
 assert.ok(embedJson.description_localizations?.['es-ES'] && embedJson.description_localizations?.['es-419'] && embedJson.description_localizations?.['pt-BR'], '/embed is described in Spanish and Portuguese');
-assert.equal(typeof require(findCommandFiles(COMMANDS_DIR).find((file) => file.endsWith('/config/embed.js'))).autocomplete, 'function', '/embed answers the autocomplete');
+assert.equal(typeof require(findCommandFiles(COMMANDS_DIR).find((file) => posixPath(file).endsWith('/config/embed.js'))).autocomplete, 'function', '/embed answers the autocomplete');
 assert.ok(byName.get('help').options.some((option) => option.name === 'command' && option.autocomplete === true), '/help can look a command up');
 assert.ok(byName.get('help').description_localizations?.['es-ES'] && byName.get('help').description_localizations?.['pt-BR'], '/help is described in Spanish and Portuguese');
 

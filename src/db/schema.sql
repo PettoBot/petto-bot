@@ -2166,7 +2166,31 @@ alter table custom_commands add column if not exists trigger_type text not null 
 alter table custom_commands add column if not exists trigger_text text;
 -- The number of a command in its server (1, 2, 3...), so code can call another command by number (callCC 75) as well as by name.
 alter table custom_commands add column if not exists number integer;
-update custom_commands c set number = r.n from (select id, row_number() over (partition by guild_id order by id) as n from custom_commands where number is null) r where c.id = r.id and c.number is null;
+with ranked_numbers as (
+  select id, guild_id, number,
+         row_number() over (partition by guild_id, number order by id) as occurrence
+  from custom_commands
+  where number is not null
+), maximum_numbers as (
+  select guild_id, max(number) as max_number
+  from custom_commands
+  where number is not null
+  group by guild_id
+), rows_to_number as (
+  select c.id, c.guild_id
+  from custom_commands c
+  left join ranked_numbers r on r.id = c.id
+  where c.number is null or r.occurrence > 1
+), assigned_numbers as (
+  select r.id,
+         coalesce(m.max_number, 0) + row_number() over (partition by r.guild_id order by r.id) as next_number
+  from rows_to_number r
+  left join maximum_numbers m on m.guild_id = r.guild_id
+)
+update custom_commands c
+set number = a.next_number::integer
+from assigned_numbers a
+where c.id = a.id;
 create unique index if not exists idx_custom_commands_number on custom_commands(guild_id, number);
 -- The commands that also run after this one (set from the dashboard, without writing code): their names.
 alter table custom_commands add column if not exists links jsonb not null default '[]'::jsonb;
