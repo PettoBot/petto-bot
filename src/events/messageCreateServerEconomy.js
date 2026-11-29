@@ -6,6 +6,7 @@ exports.execute = execute;
 const discord_js_1 = require("discord.js");
 const node_crypto_1 = require("node:crypto");
 const economy = require('../db/serverEconomy');
+const { guildLanguage, t } = require('../i18n');
 const configCache = new Map();
 const lastDropAttempt = new Map();
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -44,11 +45,12 @@ async function maybeDrop(message, settings) {
     const amount = randomInt(drop.min, Math.max(drop.min, drop.max));
     if (!await economy.createDrop(message.guildId, drop.channelId, id, amount, drop.claimSeconds))
         return;
+    const lang = await guildLanguage(message.guildId);
     const channel = await message.client.channels.fetch(drop.channelId).catch(() => null);
     if (!channel?.isTextBased() || !('send' in channel))
         return;
-    const row = new discord_js_1.ActionRowBuilder().addComponents(new discord_js_1.ButtonBuilder().setCustomId(`server-economy:drop:${id}`).setLabel('Claim reward').setStyle(discord_js_1.ButtonStyle.Success));
-    const sent = await channel.send({ content: `A server economy drop appeared: **${amount} ${settings.currency.symbol}**. Be the first to claim it!`, components: [row] }).catch(() => null);
+    const row = new discord_js_1.ActionRowBuilder().addComponents(new discord_js_1.ButtonBuilder().setCustomId(`server-economy:drop:${id}`).setLabel(t(lang, 'economy.dropClaimButton')).setStyle(discord_js_1.ButtonStyle.Success));
+    const sent = await channel.send({ content: t(lang, 'economy.dropMessage', { amount, symbol: settings.currency.symbol }), components: [row] }).catch(() => null);
     if (sent)
         await economy.setDropMessage(id, sent.id);
 }

@@ -37,6 +37,7 @@ const ids = (value) => Array.isArray(value) ? [...new Set(value.map(String).filt
 const rewardDefaults = Object.freeze({ enabled: true, min: 20, max: 80, cooldownSeconds: 3600, successChance: 65, loseMin: 0, loseMax: 20 });
 const gameDefaults = Object.freeze({ enabled: true, minBet: 1, maxBet: 10_000, cooldownSeconds: 5 });
 exports.DEFAULT_ECONOMY = {
+    // i18n-ignore: Editable seed value for the currency name; it is not a Petto response.
     currency: { name: 'Coins', symbol: '🪙' }, startingWallet: 100,
     bank: { enabled: true, startingBalance: 0, limit: 100_000, depositTax: 0, withdrawTax: 0, payTax: 0, roleLimits: [] },
     resetOnLeave: false, publicLeaderboard: false, managerRoleIds: [], logChannelId: null,
@@ -52,6 +53,7 @@ exports.DEFAULT_ECONOMY = {
         rob: { ...rewardDefaults, min: 50, max: 300, cooldownSeconds: 7200, successChance: 45, loseMin: 20, loseMax: 150 },
     },
     messages: {},
+    // i18n-ignore: Editable seed title for the server's custom embed presentation.
     presentation: { embeds: false, color: '#5865F2', title: 'Server economy', footer: '' },
     passive: { messages: { enabled: false, min: 1, max: 4, cooldownSeconds: 60 }, voice: { enabled: false, min: 1, max: 3, intervalSeconds: 300 }, reactions: { enabled: false, min: 1, max: 3, cooldownSeconds: 120 }, salaries: [] },
     games: { coinflip: { ...gameDefaults }, slots: { ...gameDefaults }, roulette: { ...gameDefaults }, blackjack: { ...gameDefaults }, lottery: { ...gameDefaults }, cockfight: { ...gameDefaults }, rps: { ...gameDefaults }, tictactoe: { ...gameDefaults } },

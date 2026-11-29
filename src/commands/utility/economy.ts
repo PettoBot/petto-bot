@@ -2,14 +2,9 @@
 import { EmbedBuilder, SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, GuildMember } from 'discord.js';
 const economy = require('../../db/serverEconomy') as typeof import('../../db/serverEconomy');
-const { languageOf, formatNumber } = require('../../i18n') as { languageOf(interaction: unknown): Promise<string>; formatNumber(lang: string, n: number): string };
+const { t, languageOf, formatNumber } = require('../../i18n') as { t(lang: string, key: string, vars?: Record<string, string | number>): string; languageOf(interaction: unknown): Promise<string>; formatNumber(lang: string, n: number): string };
 const say = (content: string) => ({ content, flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] as const } });
-const copy: Record<string, Record<string, string>> = {
-  en: { off: 'The server economy is not enabled yet.', noAccess: 'This action is not available in this channel or for your role.', balance: 'Wallet: {wallet} · Bank: {bank}', cooldown: 'You can use this again {when}.', reward: 'You earned {amount} {currency}. Wallet: {wallet}.', loss: 'That did not go well. You lost {amount} {currency}. Wallet: {wallet}.', fail: 'That action could not be completed. Check your balance and try again.', daily: 'Daily reward', weekly: 'Weekly reward', work: 'Work', hustle: 'Hustle', beg: 'Beg', crime: 'Crime', rob: 'Robbery', paid: 'Transfer complete. The recipient received {amount}; fee: {fee}.', bank: 'Wallet: {wallet} · Bank: {bank} · Fee: {fee}', leaderboard: 'Server economy · Top balances', shop: 'Server shop', empty: 'There are no items for sale yet.', purchased: 'Purchased {item} for {price} {currency}.', roleFail: 'The purchase was refunded because Petto could not assign the reward role.', gameWin: 'You won {amount} {currency}.', gameLose: 'You lost {amount} {currency}.', gameDraw: 'It is a draw. Your bet was returned.', cooldownWait: 'in {minutes} minute(s)' },
-  es: { off: 'La economía del servidor todavía no está activada.', noAccess: 'Esta acción no está disponible en este canal o para tu rol.', balance: 'Cartera: {wallet} · Banco: {bank}', cooldown: 'Puedes volver a usarlo {when}.', reward: 'Ganaste {amount} {currency}. Cartera: {wallet}.', loss: 'No salió bien. Perdiste {amount} {currency}. Cartera: {wallet}.', fail: 'No se pudo completar la acción. Revisa tu saldo e inténtalo otra vez.', daily: 'Recompensa diaria', weekly: 'Recompensa semanal', work: 'Trabajo', hustle: 'Trabajo extra', beg: 'Pedir', crime: 'Crimen', rob: 'Robo', paid: 'Transferencia completada. La otra persona recibió {amount}; comisión: {fee}.', bank: 'Cartera: {wallet} · Banco: {bank} · Comisión: {fee}', leaderboard: 'Economía del servidor · Mayores saldos', shop: 'Tienda del servidor', empty: 'Todavía no hay artículos a la venta.', purchased: 'Compraste {item} por {price} {currency}.', roleFail: 'Se devolvió la compra porque Petto no pudo asignar el rol de recompensa.', gameWin: 'Ganaste {amount} {currency}.', gameLose: 'Perdiste {amount} {currency}.', gameDraw: 'Empate. Se devolvió tu apuesta.', cooldownWait: 'en {minutes} minuto(s)' },
-  pt: { off: 'A economia do servidor ainda não está ativada.', noAccess: 'Esta ação não está disponível neste canal ou para seu cargo.', balance: 'Carteira: {wallet} · Banco: {bank}', cooldown: 'Você pode usar novamente {when}.', reward: 'Você ganhou {amount} {currency}. Carteira: {wallet}.', loss: 'Não deu certo. Você perdeu {amount} {currency}. Carteira: {wallet}.', fail: 'Não foi possível concluir. Confira seu saldo e tente novamente.', daily: 'Recompensa diária', weekly: 'Recompensa semanal', work: 'Trabalho', hustle: 'Bico extra', beg: 'Pedir', crime: 'Crime', rob: 'Roubo', paid: 'Transferência concluída. A outra pessoa recebeu {amount}; taxa: {fee}.', bank: 'Carteira: {wallet} · Banco: {bank} · Taxa: {fee}', leaderboard: 'Economia do servidor · Maiores saldos', shop: 'Loja do servidor', empty: 'Ainda não há itens à venda.', purchased: 'Você comprou {item} por {price} {currency}.', roleFail: 'A compra foi reembolsada porque Petto não conseguiu atribuir o cargo.', gameWin: 'Você ganhou {amount} {currency}.', gameLose: 'Você perdeu {amount} {currency}.', gameDraw: 'Empate. Sua aposta foi devolvida.', cooldownWait: 'em {minutes} minuto(s)' },
-};
-function msg(lang: string, key: string, vars: Record<string, string | number> = {}): string { let value = copy[lang.startsWith('es') ? 'es' : lang.startsWith('pt') ? 'pt' : 'en'][key] ?? copy.en[key] ?? key; for (const [name, replacement] of Object.entries(vars)) value = value.replaceAll(`{${name}}`, String(replacement)); return value; }
+function msg(lang: string, key: string, vars: Record<string, string | number> = {}): string { return t(lang, `economy.${key}`, vars); }
 function messageFor(settings: import('../../db/serverEconomy').EconomySettings, lang: string, key: string, vars: Record<string, string | number> = {}, fallbackKey = key): string {
   const template = settings.messages[key];
   if (!template) return msg(lang, fallbackKey, vars);
@@ -45,7 +40,7 @@ function allowed(settings: import('../../db/serverEconomy').EconomySettings, mem
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  if (!interaction.inGuild() || !interaction.guildId) { await interaction.reply(say('This command only works in a server.')); return; }
+  if (!interaction.inGuild() || !interaction.guildId) { const lang = await languageOf(interaction); await interaction.reply(say(msg(lang, 'guildOnly'))); return; }
   const lang = await languageOf(interaction);
   const guildId = interaction.guildId;
   const userId = interaction.user.id;
@@ -141,7 +136,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         await economy.adjustBalance(guildId, userId, userId, Number(item.price), `refund:shop:${item.id}`);
         await send(say(msg(lang, 'roleFail'))); return;
       }
-      try { await member.roles.add(role, `Server economy shop purchase #${item.id}`); }
+      try { await member.roles.add(role, msg(lang, 'shopPurchaseReason', { itemId: item.id })); }
       catch { await economy.adjustBalance(guildId, userId, userId, Number(item.price), `refund:shop:${item.id}`); await send(say(msg(lang, 'roleFail'))); return; }
     }
     await send(say(messageFor(config.settings, lang, 'purchase', { item: String(item.name), price: money(lang, Number(item.price)), discount: money(lang, Number(purchase.discount ?? 0)), currency: `${currency.name} ${currency.symbol}` }, 'purchased'))); return;

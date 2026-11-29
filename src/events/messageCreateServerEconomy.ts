@@ -3,6 +3,7 @@ import { Events, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js
 import type { Message, TextChannel } from 'discord.js';
 import { randomUUID } from 'node:crypto';
 const economy = require('../db/serverEconomy') as typeof import('../db/serverEconomy');
+const { guildLanguage, t } = require('../i18n') as { guildLanguage(guildId: string): Promise<string>; t(lang: string, key: string, vars?: Record<string, string | number>): string };
 const configCache = new Map<string, { until: number; value: Awaited<ReturnType<typeof economy.getEconomySettings>> }>();
 const lastDropAttempt = new Map<string, number>();
 const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -34,10 +35,11 @@ async function maybeDrop(message: Message, settings: import('../db/serverEconomy
   const id = randomUUID();
   const amount = randomInt(drop.min, Math.max(drop.min, drop.max));
   if (!await economy.createDrop(message.guildId!, drop.channelId, id, amount, drop.claimSeconds)) return;
+  const lang = await guildLanguage(message.guildId!);
   const channel = await message.client.channels.fetch(drop.channelId).catch(() => null);
   if (!channel?.isTextBased() || !('send' in channel)) return;
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`server-economy:drop:${id}`).setLabel('Claim reward').setStyle(ButtonStyle.Success));
-  const sent = await (channel as TextChannel).send({ content: `A server economy drop appeared: **${amount} ${settings.currency.symbol}**. Be the first to claim it!`, components: [row] }).catch(() => null);
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`server-economy:drop:${id}`).setLabel(t(lang, 'economy.dropClaimButton')).setStyle(ButtonStyle.Success));
+  const sent = await (channel as TextChannel).send({ content: t(lang, 'economy.dropMessage', { amount, symbol: settings.currency.symbol }), components: [row] }).catch(() => null);
   if (sent) await economy.setDropMessage(id, sent.id);
 }
 
