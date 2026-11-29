@@ -40,7 +40,7 @@ function allowed(settings: import('../../db/serverEconomy').EconomySettings, mem
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  if (!interaction.inGuild() || !interaction.guildId) { const lang = await languageOf(interaction); await interaction.reply(say(msg(lang, 'guildOnly'))); return; }
+  if (!interaction.guildId) { const lang = await languageOf(interaction); await interaction.reply(say(msg(lang, 'guildOnly'))); return; }
   const lang = await languageOf(interaction);
   const guildId = interaction.guildId;
   const userId = interaction.user.id;

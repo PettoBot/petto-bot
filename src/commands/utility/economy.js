@@ -43,7 +43,7 @@ function allowed(settings, member, channelId) {
     return settings.access.mode === 'restricted' ? matches : !matches;
 }
 async function execute(interaction) {
-    if (!interaction.inGuild() || !interaction.guildId) {
+    if (!interaction.guildId) {
         const lang = await languageOf(interaction);
         await interaction.reply(say(msg(lang, 'guildOnly')));
         return;
