@@ -272,20 +272,49 @@ exports.BridgeError = BridgeError;
 function cacheable(sql) {
     return /^\s*(with\b[\s\S]*?\bselect|select)\b/i.test(sql) && !/\b(for\s+(update|share|no\s+key)|nextval|random\s*\(|now\s*\(|clock_timestamp|statement_timestamp|current_timestamp|pg_advisory|txid_current|current_date|current_time|localtime|insert\b|update\b|delete\b)/i.test(sql);
 }
-function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeoutMs = 15_000, retries = 2, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), batchMs = 2, maxBatch = 16, cacheMs = 0 }) {
+function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeoutMs = 15_000, retries = 4, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), batchMs = 2, maxBatch = 16, cacheMs = 0, maxConcurrentRequests = 8 }) {
     if (!(0, exports.validSecret)(secret))
         throw new Error(`PETTO_BRIDGE_SECRET needs at least ${exports.MIN_SECRET_LENGTH} characters.`);
     if (!/^https?:\/\//i.test(url))
         throw new Error('PETTO_DB_BRIDGE_URL must be an http(s) address.');
     const stats = { requests: 0, queries: 0, batches: 0, batchedQueries: 0, cacheHits: 0, errors: 0, totalMs: 0, lastMs: 0, maxMs: 0 };
+    const requestLimit = Math.max(1, Math.floor(maxConcurrentRequests));
+    let activeRequests = 0;
+    let busyUntil = 0;
+    const waitingRequests = [];
+    async function acquireRequestSlot() {
+        if (activeRequests < requestLimit) {
+            activeRequests += 1;
+            return;
+        }
+        await new Promise((resolve) => waitingRequests.push(resolve));
+    }
+    function releaseRequestSlot() {
+        const next = waitingRequests.shift();
+        if (next)
+            next();
+        else
+            activeRequests = Math.max(0, activeRequests - 1);
+    }
+    function retryDelay(attempt) {
+        return Math.min(250 * (2 ** attempt), 5_000);
+    }
     async function post(payload) {
         const body = JSON.stringify({ db, ...payload });
         const id = (0, node_crypto_1.randomBytes)(12).toString('hex'); // the same id on every try: if the answer got lost the server gives the one it already had instead of running twice
         let lastError;
         const started = Date.now();
         stats.requests += 1;
+        await acquireRequestSlot();
+        let waitedUntil = 0;
         try {
             for (let attempt = 0; attempt <= retries; attempt += 1) {
+                const cooldownUntil = busyUntil;
+                const cooldown = cooldownUntil - now();
+                if (cooldown > 0 && cooldownUntil > waitedUntil) {
+                    await wait(cooldown);
+                    waitedUntil = cooldownUntil;
+                }
                 const timestamp = now();
                 try {
                     const response = await fetcher(url, {
@@ -294,8 +323,21 @@ function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeou
                     });
                     const json = await response.json().catch(() => null);
                     if (response.status === 429 || response.status >= 502) {
-                        lastError = new Error(`the bridge answered ${response.status}`);
-                        await wait(200 * (attempt + 1));
+                        lastError = Object.assign(new Error(`the bridge answered ${response.status}`), { status: response.status, bridge: true });
+                        const backoff = retryDelay(attempt);
+                        if (response.status === 429) {
+                            const header = response.headers?.get?.('retry-after');
+                            const retryAfterSeconds = Number(header);
+                            const retryAfterDate = header && !Number.isFinite(retryAfterSeconds) ? Date.parse(header) - now() : 0;
+                            const retryAfterMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? retryAfterSeconds * 1_000 : Math.max(0, retryAfterDate || 0);
+                            busyUntil = Math.max(busyUntil, now() + Math.min(Math.max(backoff, retryAfterMs), 10_000));
+                        }
+                        if (attempt < retries) {
+                            const delay = Math.max(backoff, busyUntil - now());
+                            await wait(delay);
+                            if (response.status === 429)
+                                waitedUntil = busyUntil;
+                        }
                         continue;
                     }
                     if (!json)
@@ -305,13 +347,14 @@ function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeou
                 catch (error) {
                     lastError = error;
                     if (attempt < retries)
-                        await wait(200 * (attempt + 1));
+                        await wait(retryDelay(attempt));
                 }
             }
             stats.errors += 1;
             throw lastError instanceof Error ? lastError : new Error(String(lastError));
         }
         finally {
+            releaseRequestSlot();
             const took = Date.now() - started;
             stats.totalMs += took;
             stats.lastMs = took;

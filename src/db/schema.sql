@@ -1937,6 +1937,41 @@ create table if not exists giveaway_config (
 
 alter table giveaway_config enable row level security;
 
+-- Optional destinations and event switches for the server's giveaway audit messages.
+create table if not exists giveaway_log_defaults (
+  guild_id text primary key references guilds(guild_id) on delete cascade,
+  channel_id text,
+  updated_at timestamptz not null default now()
+);
+
+alter table giveaway_log_defaults enable row level security;
+
+create table if not exists giveaway_log_settings (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  event text not null check (event in ('created', 'ended', 'rerolled', 'started', 'deleted', 'edited', 'blacklist_added', 'blacklist_removed')),
+  enabled boolean not null default false,
+  destination_type text not null default 'channel' check (destination_type in ('channel', 'webhook')),
+  channel_id text,
+  webhook_url text,
+  color integer not null default 5793266 check (color between 0 and 16777215),
+  updated_at timestamptz not null default now(),
+  primary key (guild_id, event),
+  check ((destination_type = 'channel' and webhook_url is null) or (destination_type = 'webhook' and webhook_url is not null))
+);
+
+alter table giveaway_log_settings enable row level security;
+
+create table if not exists giveaway_blacklist (
+  guild_id text not null references guilds(guild_id) on delete cascade,
+  user_id text not null,
+  reason text,
+  added_by text,
+  added_at timestamptz not null default now(),
+  primary key (guild_id, user_id)
+);
+
+alter table giveaway_blacklist enable row level security;
+
 create table if not exists giveaways (
   id             bigserial primary key,
   guild_id       text not null references guilds(guild_id) on delete cascade,

@@ -162,6 +162,8 @@ module.exports = {
   'web.giveaway.nothingToChange': 'Altere pelo menos um campo.',
   'web.giveaway.stillRunning': 'Esse sorteio ainda está ativo. Encerre-o primeiro.',
   'web.giveaway.unknownAction': 'Essa ação não existe.',
+  'web.giveaway.invalidUser': 'Informe um ID de usuário do Discord válido.',
+  'web.giveaway.blacklistNotFound': 'Esse membro não está na lista de bloqueio de sorteios.',
   'web.api.forms.badStatus': 'Escolha aceitar ou recusar.',
   'web.api.forms.notFound': 'Essa resposta não existe mais.',
   'web.api.forms.already': 'Alguém já revisou essa resposta.',

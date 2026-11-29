@@ -11,6 +11,8 @@ const { ensureGuild } = require('../db/guilds');
 const { parseDuration } = require('./duration');
 const engine = require('./giveawayEngine');
 const { t, currentLanguage } = require('../i18n');
+const { sendGiveawayLog } = require('./giveawayLogs');
+const giveawayBlacklistDb = require('../db/giveawayBlacklist');
 
 const MAX_WINNERS = 50;
 const MAX_PRIZE = 256;
@@ -96,6 +98,7 @@ async function editGiveaway(client, guildId, body, lang) {
   const updated = await giveawaysDb.updateGiveaway(giveaway.id, patch);
   const channel = client.guilds.cache.get(guildId)?.channels.cache.get(giveaway.channel_id) ?? await client.channels.fetch(giveaway.channel_id).catch(() => null);
   if (channel) await engine.refreshGiveawayMessage(channel, updated);
+  await sendGiveawayLog(client, guildId, 'edited', { prize: updated.prize, winners: updated.winners_count, channelId: updated.channel_id, messageId: updated.message_id });
   return { ok: true };
 }
 
@@ -122,12 +125,45 @@ async function rerollGiveaway(client, guildId, body, lang) {
   }
 }
 
+async function deleteGiveaway(client, guildId, body, lang) {
+  const giveaway = await findOwned(guildId, Number(body.id));
+  if (!giveaway) return { ok: false, status: 404, error: 'not_found', message: t(lang, 'web.giveaway.notFound') };
+  const channel = client.guilds.cache.get(guildId)?.channels.cache.get(giveaway.channel_id) ?? await client.channels.fetch(giveaway.channel_id).catch(() => null);
+  const message = channel && giveaway.message_id ? await channel.messages.fetch(giveaway.message_id).catch(() => null) : null;
+  if (message) await message.delete().catch(() => {});
+  await giveawaysDb.deleteGiveaway(giveaway.id);
+  await sendGiveawayLog(client, guildId, 'deleted', { prize: giveaway.prize, winners: giveaway.winners_count, channelId: giveaway.channel_id, messageId: giveaway.message_id });
+  return { ok: true };
+}
+
+async function addBlacklist(client, guildId, body, lang) {
+  const userId = String(body.target_user_id ?? '').trim();
+  if (!SNOWFLAKE.test(userId)) return fail('invalid_user', t(lang, 'web.giveaway.invalidUser'));
+  const reason = String(body.reason ?? '').trim().slice(0, 300) || null;
+  const actorId = String(body.host_id ?? body.user_id ?? '');
+  await giveawayBlacklistDb.addGiveawayBlacklist(guildId, userId, reason, SNOWFLAKE.test(actorId) ? actorId : null);
+  await sendGiveawayLog(client, guildId, 'blacklist_added', { userId, reason });
+  return { ok: true };
+}
+
+async function removeBlacklist(client, guildId, body, lang) {
+  const userId = String(body.target_user_id ?? '').trim();
+  if (!SNOWFLAKE.test(userId)) return fail('invalid_user', t(lang, 'web.giveaway.invalidUser'));
+  const removed = await giveawayBlacklistDb.removeGiveawayBlacklist(guildId, userId);
+  if (!removed) return { ok: false, status: 404, error: 'not_found', message: t(lang, 'web.giveaway.blacklistNotFound') };
+  await sendGiveawayLog(client, guildId, 'blacklist_removed', { userId });
+  return { ok: true };
+}
+
 /** Runs one action of the dashboard. Returns { ok, status?, error?, message?, ... }, the message in `lang`. */
 async function runGiveawayAction(client, guildId, action, body = {}, lang = currentLanguage()) {
   if (action === 'start') return startGiveaway(client, guildId, body, lang);
   if (action === 'edit') return editGiveaway(client, guildId, body, lang);
   if (action === 'end') return endGiveaway(client, guildId, body, lang);
   if (action === 'reroll') return rerollGiveaway(client, guildId, body, lang);
+  if (action === 'delete') return deleteGiveaway(client, guildId, body, lang);
+  if (action === 'blacklist_add') return addBlacklist(client, guildId, body, lang);
+  if (action === 'blacklist_remove') return removeBlacklist(client, guildId, body, lang);
   return { ok: false, status: 404, error: 'unknown_action', message: t(lang, 'web.giveaway.unknownAction') };
 }
 

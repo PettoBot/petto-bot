@@ -162,6 +162,8 @@ module.exports = {
   'web.giveaway.nothingToChange': 'Change at least one field.',
   'web.giveaway.stillRunning': 'That giveaway is still running. End it first.',
   'web.giveaway.unknownAction': 'That action does not exist.',
+  'web.giveaway.invalidUser': 'Enter a valid Discord user ID.',
+  'web.giveaway.blacklistNotFound': 'That member is not on the giveaway blacklist.',
   'web.api.forms.badStatus': 'Pick accept or deny.',
   'web.api.forms.notFound': 'That submission does not exist anymore.',
   'web.api.forms.already': 'Someone already answered that submission.',
