@@ -13,6 +13,9 @@ function messageFor(settings: import('../../db/serverEconomy').EconomySettings, 
 const money = (lang: string, value: number) => formatNumber(lang, Math.max(0, Math.floor(value)));
 const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
 
+export const registerSlash = true;
+export const guildScoped = true;
+
 export const data = new SlashCommandBuilder().setName('economy').setDescription('Use this server’s economy')
   .addSubcommand((sub) => sub.setName('balance').setDescription('Show a wallet and bank balance').addUserOption((option) => option.setName('member').setDescription('Member to check')))
   .addSubcommand((sub) => sub.setName('daily').setDescription('Claim your daily reward'))

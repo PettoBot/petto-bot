@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.data = void 0;
+exports.data = exports.guildScoped = exports.registerSlash = void 0;
 exports.execute = execute;
 // The server economy: every balance and transaction belongs to the current Discord server.
 const discord_js_1 = require("discord.js");
@@ -16,6 +16,8 @@ function messageFor(settings, lang, key, vars = {}, fallbackKey = key) {
 }
 const money = (lang, value) => formatNumber(lang, Math.max(0, Math.floor(value)));
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+exports.registerSlash = true;
+exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder().setName('economy').setDescription('Use this server’s economy')
     .addSubcommand((sub) => sub.setName('balance').setDescription('Show a wallet and bank balance').addUserOption((option) => option.setName('member').setDescription('Member to check')))
     .addSubcommand((sub) => sub.setName('daily').setDescription('Claim your daily reward'))
