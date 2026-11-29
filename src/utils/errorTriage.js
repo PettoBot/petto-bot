@@ -268,6 +268,7 @@ function classify(error, context = {}) {
   }
 
   // Rate limits and 5xx answers of Discord.
+  if (status === 429 && error?.bridge === true) return escalate(makeResult({ ...base, kind: 'database-bridge-busy', priority: false, fix: FIX.RETRY, explain: 'The database bridge was at capacity and refused this request. Petto retries briefly; if it stays busy, scheduled work is tried on its next run.' }));
   if (status === 429 || /RateLimitError/.test(name)) return escalate(makeResult({ ...base, kind: 'rate-limit', priority: false, fix: FIX.RETRY, explain: MESSAGE_PATTERNS.find((row) => row.kind === 'rate-limit').explain }));
   if (status !== null && status >= 500) return escalate(makeResult({ ...base, kind: 'discord-outage', priority: false, fix: FIX.RETRY, explain: MESSAGE_PATTERNS.find((row) => row.kind === 'discord-outage').explain }));
 

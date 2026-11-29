@@ -23,7 +23,15 @@ async function ensureUser(guildId, userId) {
   const existing = await getUser(guildId, userId);
   if (existing) return existing;
   const { data, error } = await database.from('level_users').insert({ guild_id: guildId, user_id: userId }).select('*').single();
-  if (error) throw error;
+  if (error) {
+    // Two messages can award XP at the same time for a new member. The unique
+    // key makes one insert win; the other should use that row, not report a bug.
+    if (String(error.code) === '23505') {
+      const createdByOtherRequest = await getUser(guildId, userId);
+      if (createdByOtherRequest) return createdByOtherRequest;
+    }
+    throw error;
+  }
   return data;
 }
 

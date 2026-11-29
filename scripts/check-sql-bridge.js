@@ -127,6 +127,19 @@ function fakePool() {
   await assert.rejects(bridge.createBridgePool({ url: 'https://x', secret: SECRET, fetcher: w3.fetcher, wait: async () => {}, retries: 2 }).query('select 1'), /network down/);
   assert.equal(w3.stats.calls, 3);
 
+  // A busy bridge backs off with a shared cooldown instead of retrying every request in lockstep.
+  let busyCalls = 0;
+  const retryWaits = [];
+  const liveWire = wire(serverL);
+  const recovering = bridge.createBridgePool({ url: 'https://x', secret: SECRET, fetcher: async (...args) => {
+    busyCalls += 1;
+    if (busyCalls <= 2) return { status: 429, headers: { get: () => null }, json: async () => ({ ok: false, error: { message: 'busy' } }) };
+    return liveWire.fetcher(...args);
+  }, wait: async (ms) => { retryWaits.push(ms); }});
+  await recovering.query('select 1');
+  assert.equal(busyCalls, 3, 'a temporary 429 is retried until the bridge answers');
+  assert.ok(retryWaits[0] >= 250 && retryWaits[1] >= 500, '429 retries back off instead of retrying every 200ms');
+
   // A server that is too busy says so and the client waits and tries again.
   const busyPool = { query: () => new Promise(() => {}), connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) };
   const busy = bridge.createBridgeServer({ pool: busyPool, secret: SECRET, maxRunning: 1, now });

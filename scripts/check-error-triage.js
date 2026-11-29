@@ -56,6 +56,7 @@ function checkClassification() {
     [api(30005, 'Maximum number of server roles reached'), 'discord-limit'],
     [api(30007, 'Maximum number of webhooks reached'), 'discord-limit'],
     [Object.assign(new Error('You are being rate limited.'), { status: 429 }), 'rate-limit'],
+    [Object.assign(new Error('the bridge answered 429'), { status: 429, bridge: true }), 'database-bridge-busy'],
     [api(0, 'Service unavailable', { status: 503 }), 'discord-outage'],
     [coded('ECONNRESET', 'read ECONNRESET'), 'network'],
     [coded('ETIMEDOUT', 'connect ETIMEDOUT'), 'network'],
@@ -100,6 +101,7 @@ function checkClassification() {
   assert.match(classify(api(50013, 'Missing Permissions')).explanation, /above the highest role of Petto/, 'a role above Petto is explained');
   assert.equal(classify(api(10062, 'x')).fix, 'late-answer');
   assert.equal(classify(coded('ETIMEDOUT')).fix, 'retry');
+  assert.match(classify(Object.assign(new Error('the bridge answered 429'), { status: 429, bridge: true })).explanation, /database bridge was at capacity/i);
 
   const priority = [
     [new TypeError("Cannot read properties of undefined (reading 'id')"), 'code-bug'],

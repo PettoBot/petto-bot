@@ -30,6 +30,11 @@ async function updateGiveaway(id, patch) {
   return data;
 }
 
+async function deleteGiveaway(id) {
+  const { error } = await database.from('giveaways').delete().eq('id', id);
+  if (error) throw error;
+}
+
 async function markEnded(id) {
   const { error } = await database.from('giveaways').update({ ended: true }).eq('id', id);
   if (error) throw error;
@@ -133,6 +138,7 @@ module.exports = {
   getGiveawayByMessageId,
   setMessageId,
   updateGiveaway,
+  deleteGiveaway,
   markEnded,
   listDueGiveaways,
   listActiveForGuild,
