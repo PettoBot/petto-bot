@@ -42,7 +42,7 @@ function allowed(settings: import('../../db/serverEconomy').EconomySettings, mem
   return settings.access.mode === 'restricted' ? matches : !matches;
 }
 
-export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+export async function execute(interaction: ChatInputCommandInteraction, actionOverride?: string): Promise<void> {
   if (!interaction.guildId) { const lang = await languageOf(interaction); await interaction.reply(say(msg(lang, 'guildOnly'))); return; }
   const lang = await languageOf(interaction);
   const guildId = interaction.guildId;
@@ -61,7 +61,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const member = interaction.member as GuildMember;
   if (!allowed(config.settings, member, interaction.channelId ?? '')) { await send(say(msg(lang, 'noAccess'))); return; }
   const currency = config.settings.currency;
-  const action = interaction.options.getSubcommand();
+  const action = actionOverride ?? interaction.options.getSubcommand();
   if (action === 'balance') {
     const target = interaction.options.getUser('member') ?? interaction.user;
     const balance = await economy.getBalance(guildId, target.id);

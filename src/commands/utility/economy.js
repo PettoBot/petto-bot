@@ -44,7 +44,7 @@ function allowed(settings, member, channelId) {
     const matches = configured.some((id) => roleIds.includes(id));
     return settings.access.mode === 'restricted' ? matches : !matches;
 }
-async function execute(interaction) {
+async function execute(interaction, actionOverride) {
     if (!interaction.guildId) {
         const lang = await languageOf(interaction);
         await interaction.reply(say(msg(lang, 'guildOnly')));
@@ -76,7 +76,7 @@ async function execute(interaction) {
         return;
     }
     const currency = config.settings.currency;
-    const action = interaction.options.getSubcommand();
+    const action = actionOverride ?? interaction.options.getSubcommand();
     if (action === 'balance') {
         const target = interaction.options.getUser('member') ?? interaction.user;
         const balance = await economy.getBalance(guildId, target.id);

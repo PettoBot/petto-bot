@@ -39,6 +39,7 @@ const LAST = ['agedrole', 'messagerole', 'server', 'user', 'mod', 'game', 'me', 
 const STEMS = { image: 'i', ticket: 'tk', feed: 'fd', backup: 'bk', counter: 'cn', snipe: 'sn', afk: 'af', remind: 'rm', forum: 'fr' };
 // Left out: the actions of /action have their own words (`!hug`), and these are not for members to type.
 const SKIPPED_COMMANDS = new Set(['action', '247']); // `247` is a number: a short word is letters only
+const SKIPPED_SUBCOMMANDS = new Set(['economy work']); // `/work` and `!work` are direct commands; do not revive the old `!ewo` shortcut.
 
 /** Everything the rule needs to know about the commands, read from the command files. */
 function loadCommandInfo() {
@@ -103,7 +104,7 @@ function generate({ commands, taken, table, covered = new Set() }) {
   for (const command of ordered) {
     for (const sub of command.subcommands) {
       const target = `${command.name} ${sub}`;
-      if (targets.has(target) || covered.has(target)) continue;
+      if (targets.has(target) || covered.has(target) || SKIPPED_SUBCOMMANDS.has(target)) continue;
       let found = null;
       for (const stem of stemsOf(command)) {
         for (const tail of tails(sub)) {
