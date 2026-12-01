@@ -22,6 +22,14 @@ const commands = new Map(); // name -> { data, aliases }
   }
 })(path.join(__dirname, '..', 'src', 'commands'));
 
+// Server economy actions with a direct command use that command for prefix chat too. The old `!ewo` shortcut must stay removed.
+for (const name of ['balance', 'beg', 'buy', 'crime', 'deposit', 'hustle', 'pay', 'rob', 'shop', 'withdraw', 'work']) {
+  assert.ok(commands.has(name), `!${name} is a direct economy command`);
+}
+assert.equal(SHORT_ALIAS_TABLE.ewo, undefined, '!ewo stays removed; members use !work');
+assert.ok(commands.get('summary')?.aliases.includes('weekly'), '!weekly stays available for the weekly summary');
+assert.equal(DEFAULT_PREFIX_ROUTES.find((route) => route.alias === 'play')?.command, 'music', '!play stays available for music');
+
 // Every word that already means something: names and aliases written in the command files.
 const owners = new Map();
 for (const [name, { aliases }] of commands) {
@@ -70,6 +78,7 @@ for (const route of DEFAULT_PREFIX_ROUTES) claim(route.alias, `a route to ${rout
 // scripts/gen-short-aliases.js. Here: every word is unique across everything, points to something real, and the table is stable.
 const generator = require('./gen-short-aliases');
 const info = generator.loadCommandInfo();
+assert.equal(generator.generate({ ...info, table: {} }).added.ewo, undefined, 'the alias generator does not revive !ewo');
 const shortRoutes = DEFAULT_PREFIX_ROUTES.filter((route) => route.short && !route.team); // the words of /music are team only, in another table (check-music-hidden.js)
 assert.equal(shortRoutes.length, Object.keys(SHORT_ALIAS_TABLE).length, 'every entry of the table is a route');
 assert.ok(shortRoutes.length >= 500, `a large table: ${shortRoutes.length} short aliases`);
