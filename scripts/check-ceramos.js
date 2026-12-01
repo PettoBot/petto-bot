@@ -330,8 +330,10 @@ const { loadImage } = require('@napi-rs/canvas');
   const art = await call('GET /api/dashboard/ceramos/badge-art/:id', { params: { id: 'new-year-27' } });
   assert.deepEqual([art.code, art.headers['Content-Type']], [200, 'image/png']);
   assert.equal((await call('GET /api/dashboard/ceramos/badge-art/:id', { params: { id: 'nothing-here' } })).code, 404);
+  const saleNow = Date.now();
   const tagged = (await api.catalog()).badges.find((badge) => badge.id === 'xmas-2026');
-  assert.deepEqual([tagged.custom, tagged.category, tagged.names.es, tagged.onSale, tagged.rarity], [true, 'special', 'Navidad 2026', false, 'epic'], 'the sale of the example starts in December, so today it is not on sale');
+  const saleIsOpen = Date.parse(good1.saleFrom) <= saleNow && Date.parse(good1.saleUntil) > saleNow;
+  assert.deepEqual([tagged.custom, tagged.category, tagged.names.es, tagged.onSale, tagged.rarity], [true, 'special', 'Navidad 2026', saleIsOpen, 'epic'], 'the catalog reflects the configured sale window at the current time');
 
   console.log('ceramos checks passed'); // i18n-ignore: output of a check
 })().catch((error) => { console.error(error); process.exit(1); });
