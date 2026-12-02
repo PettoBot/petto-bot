@@ -199,8 +199,29 @@ export function compareHardest(
 
 // ─── GD Direct API Connections (Boomlings, AREDL v2, Prevter, Diff-Faces, gdicon) ──
 
-const BOOMLINGS_BASE = (process.env.GD_BOOMLINGS_PROXY || 'https://www.boomlings.com/database').replace(/\/+$/, '');
+const BOOMLINGS_OFFICIAL = 'https://www.boomlings.com/database';
 const BOOMLINGS_SECRET = 'Wmfd2893gb7';
+const BOOMLINGS_CACHE_MAX = 300;
+const boomlingsCache = new Map<string, { value: string; expiresAt: number }>();
+
+function getBoomlingsBases(): string[] {
+  const list: string[] = [];
+  const pushUrl = (raw: string | undefined) => {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
+    if (clean && /^https?:\/\//i.test(clean) && !list.includes(clean)) list.push(clean);
+  };
+  pushUrl(process.env.GD_BOOMLINGS_PROXY);
+  const fallbacks = String(process.env.GD_BOOMLINGS_FALLBACK_URLS || process.env.GD_BOOMLINGS_FALLBACK_URL || '');
+  for (const part of fallbacks.split(',')) pushUrl(part);
+  pushUrl(BOOMLINGS_OFFICIAL);
+  return list;
+}
+
+function boomlingsCacheTtl(endpoint: string): number {
+  if (endpoint === 'getGJDailyLevel.php' || endpoint === 'getGJScores20.php') return 5 * 60_000;
+  if (endpoint === 'getGJComments21.php' || endpoint === 'getGJAccountComments20.php') return 45_000;
+  return 2 * 60_000;
+}
 
 const ASSET_HEADERS = {
   'User-Agent': 'PettoBot/GP1 (+https://petto.sbs)',
@@ -243,25 +264,48 @@ async function fetchBuf(url: string, timeoutMs = 6500): Promise<Buffer | null> {
 }
 
 async function boomlingsPost(endpoint: string, params: Record<string, string>, timeoutMs = 8000): Promise<string | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const bodyStr = new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString();
+  const cacheKey = `${endpoint}?${bodyStr}`;
+  const now = Date.now();
+  const cached = boomlingsCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) return cached.value;
+
+  const bases = getBoomlingsBases();
+  const secretHeader = String(process.env.GD_BOOMLINGS_FALLBACK_SECRET || '').trim();
+  let lastErr = '';
+
+  for (const base of bases) {
+    const isOfficial = base === BOOMLINGS_OFFICIAL;
+    const headers: Record<string, string> = {
+      'User-Agent': '',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+    if (!isOfficial && secretHeader) headers['x-gd-secret'] = secretHeader;
+
     try {
-      const res = await fetch(`${BOOMLINGS_BASE}/${endpoint}`, {
+      const res = await fetch(`${base}/${endpoint}`, {
         method: 'POST',
-        headers: { 'User-Agent': '', 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString(),
+        headers,
+        body: bodyStr,
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
-        if (attempt === 1) console.warn(`[GP1] Boomlings ${endpoint} HTTP ${res.status}`);
+        lastErr = `${base} HTTP ${res.status}`;
         continue;
       }
       const text = (await res.text()).trim();
       if (!text || text === '-1' || text === '-2') return null;
+      if (boomlingsCache.size >= BOOMLINGS_CACHE_MAX) {
+        const firstKey = boomlingsCache.keys().next().value;
+        if (firstKey) boomlingsCache.delete(firstKey);
+      }
+      boomlingsCache.set(cacheKey, { value: text, expiresAt: now + boomlingsCacheTtl(endpoint) });
       return text;
     } catch (err: any) {
-      if (attempt === 1) console.warn(`[GP1] Boomlings ${endpoint} error:`, err?.message || err);
+      lastErr = `${base} ${err?.message || err}`;
     }
   }
+  if (lastErr) console.warn(`[GP1] Boomlings ${endpoint} failed across ${bases.length} route(s): ${lastErr}`);
   return null;
 }
 
