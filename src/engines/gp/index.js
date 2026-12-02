@@ -182,8 +182,68 @@ function compareHardest(a, b) {
     return idA - idB;
 }
 // ─── GD Direct API Connections (Boomlings, AREDL v2, Prevter, Diff-Faces, gdicon) ──
-const BOOMLINGS_BASE = 'https://www.boomlings.com/database';
+const BOOMLINGS_OFFICIAL = 'https://www.boomlings.com/database';
 const BOOMLINGS_SECRET = 'Wmfd2893gb7';
+const BOOMLINGS_CACHE_MAX = 300;
+const boomlingsCache = new Map();
+let directBlockedUntil = 0;
+function getBoomlingsBases() {
+    const list = [];
+    const pushUrl = (raw) => {
+        const clean = String(raw || '').trim().replace(/\/+$/, '');
+        if (clean && /^https?:\/\//i.test(clean) && !list.includes(clean))
+            list.push(clean);
+    };
+    pushUrl(process.env.GD_BOOMLINGS_PROXY);
+    const fallbacks = String(process.env.GD_BOOMLINGS_FALLBACK_URLS || process.env.GD_BOOMLINGS_FALLBACK_URL || '');
+    for (const part of fallbacks.split(','))
+        pushUrl(part);
+    pushUrl(BOOMLINGS_OFFICIAL);
+    return list;
+}
+async function relayBoomlingsViaWorker(endpoint, bodyStr) {
+    try {
+        const linkRuntime = require('../../utils/linkRuntime');
+        const config = require('../../config');
+        const hub = linkRuntime?.getHub?.();
+        const secret = String(config?.dbBridgeSecret || '').trim();
+        if (!hub || !secret)
+            return { ok: false, text: null };
+        const connected = hub.workersConnected?.() || [];
+        if (!connected.length)
+            return { ok: false, text: null };
+        let lastErr = '';
+        for (const w of connected) {
+            try {
+                const resp = await hub.forward(w.worker, {
+                    method: 'POST',
+                    path: `/api/internal/gd-proxy/${endpoint}`,
+                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-gd-internal': secret },
+                    body: Buffer.from(bodyStr, 'utf8'),
+                });
+                if (resp && resp.status >= 200 && resp.status < 300) {
+                    const text = Buffer.isBuffer(resp.body) ? resp.body.toString('utf8').trim() : String(resp.body || '').trim();
+                    return { ok: true, text };
+                }
+                lastErr = `worker:${w.worker} HTTP ${resp?.status ?? 502}`;
+            }
+            catch (e) {
+                lastErr = `worker:${w.worker} ${e?.message || e}`;
+            }
+        }
+        return { ok: false, text: null, err: lastErr };
+    }
+    catch {
+        return { ok: false, text: null };
+    }
+}
+function boomlingsCacheTtl(endpoint) {
+    if (endpoint === 'getGJDailyLevel.php' || endpoint === 'getGJScores20.php')
+        return 5 * 60_000;
+    if (endpoint === 'getGJComments21.php' || endpoint === 'getGJAccountComments20.php')
+        return 45_000;
+    return 2 * 60_000;
+}
 const ASSET_HEADERS = {
     'User-Agent': 'PettoBot/GP1 (+https://petto.sbs)',
     Accept: 'application/json,image/webp,image/png,*/*;q=0.8',
@@ -219,30 +279,73 @@ async function fetchBuf(url, timeoutMs = 6500) {
         return null;
     }
 }
-async function boomlingsPost(endpoint, params, timeoutMs = 8000) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+async function boomlingsPost(endpoint, params, timeoutMs = 8000, noCache = false) {
+    const bodyStr = new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString();
+    const cacheKey = `${endpoint}?${bodyStr}`;
+    const now = Date.now();
+    if (!noCache) {
+        const cached = boomlingsCache.get(cacheKey);
+        if (cached && cached.expiresAt > now)
+            return cached.value;
+    }
+    const saveAndReturn = (text) => {
+        if (!text || text === '-1' || text === '-2')
+            return null;
+        if (boomlingsCache.size >= BOOMLINGS_CACHE_MAX) {
+            const firstKey = boomlingsCache.keys().next().value;
+            if (firstKey)
+                boomlingsCache.delete(firstKey);
+        }
+        boomlingsCache.set(cacheKey, { value: text, expiresAt: now + boomlingsCacheTtl(endpoint) });
+        return text;
+    };
+    // If direct Boomlings recently returned 403 on this instance (e.g. Discloud primary IP),
+    // prefer relaying through a connected worker shard immediately before retrying direct.
+    if (directBlockedUntil > now) {
+        const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
+        if (relayed.ok)
+            return saveAndReturn(relayed.text || '');
+    }
+    const bases = getBoomlingsBases();
+    const secretHeader = String(process.env.GD_BOOMLINGS_FALLBACK_SECRET || '').trim();
+    let lastErr = '';
+    for (const base of bases) {
+        const isOfficial = base === BOOMLINGS_OFFICIAL;
+        const headers = {
+            'User-Agent': '',
+            'Content-Type': 'application/x-www-form-urlencoded',
+        };
+        if (!isOfficial && secretHeader)
+            headers['x-gd-secret'] = secretHeader;
         try {
-            const res = await fetch(`${BOOMLINGS_BASE}/${endpoint}`, {
+            const res = await fetch(`${base}/${endpoint}`, {
                 method: 'POST',
-                headers: { 'User-Agent': '', 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString(),
+                headers,
+                body: bodyStr,
                 signal: AbortSignal.timeout(timeoutMs),
             });
             if (!res.ok) {
-                if (attempt === 1)
-                    console.warn(`[GP1] Boomlings ${endpoint} HTTP ${res.status}`);
+                lastErr = `${base} HTTP ${res.status}`;
+                if (isOfficial && res.status === 403)
+                    directBlockedUntil = Date.now() + 30 * 60_000;
                 continue;
             }
-            const text = (await res.text()).trim();
-            if (!text || text === '-1' || text === '-2')
-                return null;
-            return text;
+            return saveAndReturn((await res.text()).trim());
         }
         catch (err) {
-            if (attempt === 1)
-                console.warn(`[GP1] Boomlings ${endpoint} error:`, err?.message || err);
+            lastErr = `${base} ${err?.message || err}`;
         }
     }
+    // Final automatic fallback: relay through any connected worker shard over the WebSocket link
+    if (directBlockedUntil <= now) {
+        const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
+        if (relayed.ok)
+            return saveAndReturn(relayed.text || '');
+        if (relayed.err)
+            lastErr = `${lastErr}; ${relayed.err}`;
+    }
+    if (lastErr)
+        console.warn(`[GP1] Boomlings ${endpoint} failed across all routes: ${lastErr}`);
     return null;
 }
 function parseKv(raw, sep = ':') {
@@ -517,8 +620,8 @@ async function fetchTopLeaderboard(stat = 'stars') {
         return [];
     return raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
 }
-async function fetchAccountCommentsPage(accountId, page = 0) {
-    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+async function fetchAccountCommentsPage(accountId, page = 0, opts = {}) {
+    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) }, 8000, Boolean(opts.noCache));
     if (!raw)
         return { items: [], total: 0 };
     const [listPart = '', pagePart = ''] = raw.split('#');
@@ -782,7 +885,7 @@ async function renderLevelBannerBuffer(level, thumbUrl) {
             cut = cut.slice(0, -1);
         return `${cut.trimEnd()}…`;
     };
-    // Left square (260×260): blurred thumb backdrop + crisp difficulty face centered
+    // Left square (260×260): blurred thumb backdrop + alpha-trimmed difficulty face centered pixel-perfectly
     ctx.save();
     roundRect(0, 0, H, H, RADIUS);
     ctx.clip();
@@ -790,11 +893,20 @@ async function renderLevelBannerBuffer(level, thumbUrl) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.fillRect(0, 0, H, H);
     if (diffImg) {
-        const maxFace = 208;
-        const s = Math.min(maxFace / Math.max(1, diffImg.width), maxFace / Math.max(1, diffImg.height));
-        const fw = Math.round(diffImg.width * s);
-        const fh = Math.round(diffImg.height * s);
-        ctx.drawImage(diffImg, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
+        const dc = createCanvas(diffImg.width, diffImg.height);
+        const dctx = dc.getContext('2d');
+        dctx.drawImage(diffImg, 0, 0);
+        const did = dctx.getImageData(0, 0, diffImg.width, diffImg.height);
+        const bounds = findCropBounds(did.data, diffImg.width, diffImg.height, 12, 2);
+        const sx = bounds ? bounds.x : 0;
+        const sy = bounds ? bounds.y : 0;
+        const sw = bounds ? bounds.w : diffImg.width;
+        const sh = bounds ? bounds.h : diffImg.height;
+        const maxFace = 196;
+        const s = Math.min(maxFace / Math.max(1, sw), maxFace / Math.max(1, sh));
+        const fw = Math.round(sw * s);
+        const fh = Math.round(sh * s);
+        ctx.drawImage(diffImg, sx, sy, sw, sh, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
     }
     ctx.restore();
     // Right panoramic card (712×260): crisp level thumbnail with cover-fit + readable left gradient
@@ -819,9 +931,10 @@ async function renderLevelBannerBuffer(level, thumbUrl) {
     ctx.textBaseline = 'alphabetic';
     const title = String(level.name || 'Level');
     const subtitle = `by ${level.author || 'Unknown'}`;
+    const starUnit = level.platformer ? 'Moons' : 'Stars';
     const detailParts = [
         level.difficulty || 'NA',
-        Number(level.stars ?? 0) > 0 ? `${level.stars}★` : null,
+        Number(level.stars ?? 0) > 0 ? `${level.stars} ${starUnit}` : null,
         level.length || null,
     ].filter(Boolean);
     const lines = [title, subtitle, detailParts.join(' · ')];
@@ -904,7 +1017,7 @@ function drawBMText(ctx, font, text, x, y, scale, align = 'center') {
         curX += g.xa * scale;
     }
 }
-/** Renders the 1900×840 Rateon-style detailed difficulty stats PNG for `/gd profile detailed:true`. */
+/** Renders the compact Rateon-style detailed difficulty stats PNG for `/gd profile detailed:true`. */
 async function renderDetailedStatsBuffer(profile) {
     const cl = profile.classicLevelsCompleted || {};
     const pl = profile.platformerLevelsCompleted || {};
@@ -930,37 +1043,60 @@ async function renderDetailedStatsBuffer(profile) {
         loadBMFonts(),
         ...[...nonDemons, ...demons].map(async ({ key }) => {
             const buf = await fetchBuf(`https://autonick.github.io/diff-faces/levels/none/${key}/none/none.png`);
-            if (buf)
-                faceCache[key] = await loadImage(buf);
+            if (buf) {
+                const img = await loadImage(buf);
+                const c = createCanvas(img.width, img.height);
+                const t = c.getContext('2d');
+                t.drawImage(img, 0, 0);
+                const id = t.getImageData(0, 0, img.width, img.height);
+                const b = findCropBounds(id.data, img.width, img.height, 12, 2);
+                if (b) {
+                    const out = createCanvas(b.w, b.h);
+                    out.getContext('2d').drawImage(c, b.x, b.y, b.w, b.h, 0, 0, b.w, b.h);
+                    faceCache[key] = out;
+                }
+                else {
+                    faceCache[key] = img;
+                }
+            }
         }),
     ]);
-    const W = 1900, H = 840, SECGAP = 20, ROW_H = (H - SECGAP) / 2;
-    const FACE = 270, GAPX = Math.round(FACE * 0.17), PADY = 10;
-    const HDR_S = 0.65, NUM_S = 0.60, PNUM_S = 0.57, HDR_H = Math.round(105 * HDR_S) + 10;
+    const W = 1380;
+    const H = 680;
+    const ROW_H = 330;
+    const SECGAP = 20;
+    const FACE = 112;
+    const COL_STEP = 216;
+    const HDR_S = 0.56;
+    const NUM_S = 0.52;
+    const PNUM_S = 0.50;
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext('2d');
     const fmt = (n) => n.toLocaleString('en-US');
-    const hdrStartX = Math.round((W - (6 * FACE + 5 * GAPX)) / 2);
-    const hdrClassicCX = hdrStartX + (3 * FACE + 2 * GAPX) / 2 + 150;
-    const hdrPlatCX = hdrStartX + 3 * (FACE + GAPX) + (3 * FACE + 2 * GAPX) / 2 - 150;
     const drawRow = (diffs, cTot, pTot, rowY) => {
         const n = diffs.length;
-        const startX = Math.round((W - (n * FACE + (n - 1) * GAPX)) / 2);
+        const span = (n - 1) * COL_STEP;
+        const firstCX = Math.round((W - span) / 2);
         if (fonts) {
-            drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, hdrClassicCX, rowY + PADY + 5, HDR_S);
-            drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, hdrPlatCX, rowY + PADY + 5, HDR_S);
+            drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, Math.round(W * 0.34), rowY + 12, HDR_S);
+            drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, Math.round(W * 0.67), rowY + 12, HDR_S);
         }
+        const faceCY = rowY + 132;
+        const numY = rowY + 206;
+        const platY = rowY + 264;
         for (let i = 0; i < n; i++) {
             const { key, c, p } = diffs[i];
-            const fx = startX + i * (FACE + GAPX);
-            const fy = rowY + PADY + HDR_H;
-            const fcx = fx + FACE / 2;
-            if (faceCache[key])
-                ctx.drawImage(faceCache[key], fx, fy, FACE, FACE);
-            const numBaseY = Math.round(fy + FACE * 0.52);
+            const fcx = firstCX + i * COL_STEP;
+            const img = faceCache[key];
+            if (img) {
+                const s = Math.min(FACE / Math.max(1, img.width), FACE / Math.max(1, img.height));
+                const fw = Math.round(img.width * s);
+                const fh = Math.round(img.height * s);
+                ctx.drawImage(img, Math.round(fcx - fw / 2), Math.round(faceCY - fh / 2), fw, fh);
+            }
             if (fonts) {
-                drawBMText(ctx, fonts.gold, fmt(c), fcx, numBaseY, NUM_S);
-                drawBMText(ctx, fonts.orange, fmt(p), fcx, numBaseY + Math.round(80 * NUM_S) + 1, PNUM_S);
+                drawBMText(ctx, fonts.gold, fmt(c), fcx, numY, NUM_S);
+                drawBMText(ctx, fonts.orange, fmt(p), fcx, platY, PNUM_S);
             }
         }
     };

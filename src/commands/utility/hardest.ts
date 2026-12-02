@@ -16,6 +16,7 @@ import type { HardestConfig, HardestEntry } from '../../db/gdHardest';
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const gp = require('../../engines/gp') as typeof import('../../engines/gp');
 const hardestDb = require('../../db/gdHardest') as typeof import('../../db/gdHardest');
+const gdLinks = require('../../db/gdLinks') as typeof import('../../db/gdLinks');
 const { EMOJI } = require('../../utils/emojis') as { EMOJI: Record<string, string> };
 
 export const HARDEST_PREFIX = 'hardest_';
@@ -82,11 +83,11 @@ function buildDiffButtonsRow() {
   return {
     type: 1,
     components: [
-      { type: 2, style: 4, label: 'Extreme', custom_id: 'hardest_diff:extreme:0' },
-      { type: 2, style: 2, label: 'Insane', custom_id: 'hardest_diff:insane:0' },
-      { type: 2, style: 2, label: 'Hard', custom_id: 'hardest_diff:hard:0' },
-      { type: 2, style: 2, label: 'Medium', custom_id: 'hardest_diff:medium:0' },
-      { type: 2, style: 2, label: 'Easy', custom_id: 'hardest_diff:easy:0' },
+      { type: 2, style: 2, emoji: gp.gdDiffEmojiObj('Extreme Demon'), custom_id: 'hardest_diff:extreme:0' },
+      { type: 2, style: 2, emoji: gp.gdDiffEmojiObj('Insane Demon'), custom_id: 'hardest_diff:insane:0' },
+      { type: 2, style: 2, emoji: gp.gdDiffEmojiObj('Hard Demon'), custom_id: 'hardest_diff:hard:0' },
+      { type: 2, style: 2, emoji: gp.gdDiffEmojiObj('Medium Demon'), custom_id: 'hardest_diff:medium:0' },
+      { type: 2, style: 2, emoji: gp.gdDiffEmojiObj('Easy Demon'), custom_id: 'hardest_diff:easy:0' },
     ],
   };
 }
@@ -97,7 +98,7 @@ function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: s
     {
       type: 9,
       accessory: { type: 11, media: { url: iconUrl || 'https://i.imgur.com/41eZGBx.png' }, description: null, spoiler: false },
-      components: [{ type: 10, content: `### ${em('demon')} ${guildName.toUpperCase()} — HARDEST LIST\nUsa **/hardest enviar** para mandar tu nivel más difícil o **/hardest update** para actualizarlo.` }],
+      components: [{ type: 10, content: `### ${guildName.toUpperCase()} HARDEST LIST\nEsta es la hardest list de la comunidad — usa **/hardest enviar** para enviar tu nivel.` }],
     },
     { type: 14, divider: true, spacing: 1 },
   ];
@@ -116,10 +117,11 @@ function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: s
   }
 
   inner.push({ type: 14, divider: true, spacing: 1 });
-  inner.push({ type: 10, content: `-# Geometry Petto · Motor GP1 (${gp.engineInfo().runtime})` });
+  inner.push({ type: 10, content: 'Pon **/hardest update** para actualizar tu hardest' });
+  inner.push(buildDiffButtonsRow());
 
   return {
-    components: [{ type: 17, accent_color: 0xed4245, spoiler: false, components: inner }, buildDiffButtonsRow()],
+    components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as const },
   };
@@ -154,15 +156,21 @@ function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: nu
     });
   }
 
-  const components: any[] = [{ type: 17, accent_color: 0x5865f2, spoiler: false, components: inner }];
   if (totalPages > 1) {
     const btns: any[] = [];
     if (cur > 0) btns.push({ type: 2, style: 2, label: '◀ Anterior', custom_id: `hardest_diff:${diffKey}:${cur - 1}` });
     if (cur < totalPages - 1) btns.push({ type: 2, style: 2, label: 'Siguiente ▶', custom_id: `hardest_diff:${diffKey}:${cur + 1}` });
-    if (btns.length) components.push({ type: 1, components: btns });
+    if (btns.length) {
+      inner.push({ type: 14, divider: true, spacing: 1 });
+      inner.push({ type: 1, components: btns });
+    }
   }
 
-  return { components, flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number, allowedMentions: { parse: [] as const } };
+  return {
+    components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+    flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number,
+    allowedMentions: { parse: [] as const },
+  };
 }
 
 async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promise<void> {
@@ -218,6 +226,16 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await interaction.reply({ content: `${EMOJI.INFO} Usa \`/hardest ${sub}\` como comando slash para abrir el formulario.`, flags: MessageFlags.Ephemeral });
       return;
     }
+    const linked = await gdLinks.getLinkByDiscord(interaction.user.id).catch(() => null);
+    const gdInput = new TextInputBuilder()
+      .setCustomId('gd_username')
+      .setLabel('Tu usuario en Geometry Dash')
+      .setStyle(TextInputStyle.Short)
+      .setPlaceholder('Ej: Riot')
+      .setRequired(true)
+      .setMaxLength(50);
+    if (linked?.gdUsername) gdInput.setValue(linked.gdUsername);
+
     const modal = new ModalBuilder()
       .setCustomId(sub === 'enviar' ? 'hardest_submit_new' : 'hardest_submit_update')
       .setTitle(sub === 'enviar' ? 'Enviar a la Hardest List' : 'Actualizar tu Hardest');
@@ -225,9 +243,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder().setCustomId('level_id').setLabel('ID del nivel en Geometry Dash').setStyle(TextInputStyle.Short).setPlaceholder('Ej: 105219046').setRequired(true).setMaxLength(12),
       ),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('gd_username').setLabel('Tu usuario en Geometry Dash').setStyle(TextInputStyle.Short).setPlaceholder('Ej: Riot').setRequired(true).setMaxLength(50),
-      ),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(gdInput),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder().setCustomId('progress_url').setLabel('Enlace del video / prueba (opcional)').setStyle(TextInputStyle.Short).setPlaceholder('https://youtu.be/...').setRequired(false).setMaxLength(200),
       ),

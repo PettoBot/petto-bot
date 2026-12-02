@@ -266,6 +266,35 @@ function startServer(client) {
     logger.info('SQL bridge and link: serving /api/bridge/db and /api/bridge/link for a second instance.'); // i18n-ignore: operator log
   }
 
+  // Internal Geometry Petto (GP1) Boomlings relay: lets the primary instance transparently route
+  // Boomlings POST requests through connected worker instances over the existing WebSocket link
+  // when the primary's egress IP is blocked (HTTP 403) by RobTop's WAF.
+  if (bridgeLib.validSecret(config.dbBridgeSecret)) {
+    const nodeCrypto = require('node:crypto');
+    const GD_RELAY_ALLOW = /^getGJ[A-Za-z0-9]{1,32}\.php$/;
+    app.post('/api/internal/gd-proxy/:endpoint', express.raw({ type: () => true, limit: '32kb' }), async (req, res) => {
+      const provided = String(req.get('x-gd-internal') || '');
+      const expected = String(config.dbBridgeSecret || '');
+      if (provided.length !== expected.length || !nodeCrypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+        return res.status(401).type('text/plain').send('Unauthorized'); // i18n-ignore: internal relay
+      }
+      const endpoint = String(req.params.endpoint || '');
+      if (!GD_RELAY_ALLOW.test(endpoint)) return res.status(400).type('text/plain').send('Bad endpoint'); // i18n-ignore: internal relay
+      const bodyStr = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+      try {
+        const up = await fetch(`https://www.boomlings.com/database/${endpoint}`, {
+          method: 'POST',
+          headers: { 'User-Agent': '', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: bodyStr,
+          signal: AbortSignal.timeout(8000),
+        });
+        return res.status(up.status).type('text/plain').send(await up.text());
+      } catch {
+        return res.status(502).type('text/plain').send('Upstream error'); // i18n-ignore: internal relay
+      }
+    });
+  }
+
   function dashboardAuthorized(req) {
     return Boolean(config.dashboardApiSecret && req.get('x-petto-dashboard-key') === config.dashboardApiSecret);
   }

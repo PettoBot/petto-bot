@@ -275,6 +275,7 @@ const OWN_DATA = {
   'profilehistory record': 'their own choice to save names', 'profilehistory names': 'their own names (it saves the current one)', 'profilehistory nicknames': 'their own nicknames (it saves the current one)',
   'rep give': 'giving a reputation point is for every member',
   'profile badge': 'their own identity badge on their own profile picture',
+  'gd unlink': 'forgets their own linked Geometry Dash account',
   // (`review remove` writes only their own review: with a `reviewer` given, which this check always fills, a plain member is refused and writes nothing, see check-community-modules.js)
 };
 const FLAGS_EPHEMERAL = 64;

@@ -1,17 +1,71 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.data = exports.guildScoped = exports.registerSlash = exports.GD_SEL_PREFIX = exports.GD_BTN_PREFIX = void 0;
+exports.data = exports.guildScoped = exports.registerSlash = exports.GD_MODAL_PREFIX = exports.GD_SEL_PREFIX = exports.GD_BTN_PREFIX = void 0;
 exports.execute = execute;
 exports.handleGdButton = handleGdButton;
 exports.handleGdSelect = handleGdSelect;
+exports.handleGdModal = handleGdModal;
 // i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
 const discord_js_1 = require("discord.js");
+const crypto = require('node:crypto');
 const gp = require('../../engines/gp');
+const gdLinks = require('../../db/gdLinks');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
 exports.GD_SEL_PREFIX = 'gd_sel:';
+exports.GD_MODAL_PREFIX = 'gd_mod:';
 const em = gp.gdEmoji;
+const linkSessions = new Map();
+const LINK_TTL_MS = 10 * 60_000;
+function createLinkSession(discordUserId, profile) {
+    const code = `PETTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const session = {
+        discordUserId,
+        accountId: String(profile.accountID),
+        playerId: String(profile.playerID || ''),
+        gdUsername: String(profile.username),
+        code,
+        expiresAt: Date.now() + LINK_TTL_MS,
+    };
+    linkSessions.set(discordUserId, session);
+    return session;
+}
+function buildVerifyCard(session, note = '') {
+    const lines = [
+        `### ${em('player')} Verifica tu cuenta de Geometry Dash`,
+        `Cuenta: **${session.gdUsername}** (\`${session.accountId}\`)`,
+        '',
+        '**1.** Abre tu perfil dentro de **Geometry Dash**.',
+        '**2.** Publica un comentario en tu propio perfil con este código exacto:',
+        `\`\`\`${session.code}\`\`\``,
+        '**3.** Vuelve aquí y pulsa **Verificar**.',
+        '',
+        `-# El código vence <t:${Math.floor(session.expiresAt / 1000)}:R>. Cuando termines puedes borrar el comentario.`,
+    ];
+    if (note)
+        lines.push('', note);
+    return {
+        components: [{
+                type: 17,
+                accent_color: null,
+                spoiler: false,
+                components: [
+                    { type: 10, content: lines.join('\n') },
+                    { type: 14, divider: true, spacing: 1 },
+                    {
+                        type: 1,
+                        components: [
+                            { type: 2, style: 3, custom_id: `${exports.GD_BTN_PREFIX}vcheck`, label: 'Verificar' },
+                            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}vcancel`, label: 'Cancelar' },
+                        ],
+                    },
+                ],
+            }],
+        flags: (discord_js_1.MessageFlags.IsComponentsV2 | discord_js_1.MessageFlags.Ephemeral),
+        allowedMentions: { parse: [] },
+    };
+}
 function btnEmoji(key) {
     const raw = em(key);
     const m = raw.match(/^<a?:([^:]+):(\d+)>$/);
@@ -248,7 +302,7 @@ async function buildProfilePayload(profile, detailed = false) {
                 type: 2, style: 2,
                 custom_id: `${exports.GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 28)}`,
                 label: 'Detailed Stats',
-                emoji: btnEmoji('demon'),
+                emoji: btnEmoji('info'),
             });
         }
     }
@@ -304,7 +358,7 @@ function buildLevelByPayload(levels, creatorName, playerId, page, hasMore) {
             { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lvls:${playerId}:${page + 1}:${safeUser}`, label: '▶', disabled: !hasMore },
         ],
     });
-    return { components, flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+    return { components, files: [], flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 async function buildTop100Payload(rows, stat, page) {
     const PER_PAGE = 3;
@@ -394,12 +448,13 @@ function buildLevelCommentsPayload(levelId, levelName, items, total, page, mode)
     components.push({
         type: 1,
         components: [
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lvl:${levelId}`, label: '◀ Back' },
             { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:${Math.max(0, page - 1)}:${mode}:${safeName}`, label: '◀', disabled: page === 0 },
             { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:0:${nextMode}:${safeName}`, label: mode === 1 ? 'Recent' : 'Top', emoji: btnEmoji(mode === 1 ? 'clock' : 'like') },
             { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:${page + 1}:${mode}:${safeName}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
         ],
     });
-    return { components, flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+    return { components, files: [], flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 function buildAccountCommentsPayload(accountId, username, items, total, page) {
     const PER_PAGE = 5;
@@ -426,11 +481,13 @@ function buildAccountCommentsPayload(accountId, username, items, total, page) {
             {
                 type: 1,
                 components: [
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}prof:${safeUser}`, label: '◀ Back' },
                     { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}acmt:${accountId}:${Math.max(0, page - 1)}:${safeUser}`, label: '◀', disabled: page === 0 },
                     { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}acmt:${accountId}:${page + 1}:${safeUser}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
                 ],
             },
         ],
+        files: [],
         flags: discord_js_1.MessageFlags.IsComponentsV2,
         allowedMentions: { parse: [] },
     };
@@ -443,8 +500,13 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1')
     .addSubcommand((sub) => sub.setName('profile')
     .setDescription('Show a Geometry Dash player profile and UHD icon kit')
-    .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash username').setRequired(true).setMaxLength(50))
+    .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash username').setRequired(false).setMaxLength(50))
+    .addUserOption((opt) => opt.setName('discord').setDescription('Discord member with a linked GD account').setRequired(false))
     .addBooleanOption((opt) => opt.setName('detailed').setDescription('Show extra profile details & privacy settings').setRequired(false)))
+    .addSubcommand((sub) => sub.setName('link')
+    .setDescription('Verify and link your Geometry Dash account without passwords'))
+    .addSubcommand((sub) => sub.setName('unlink')
+    .setDescription('Unlink your verified Geometry Dash account'))
     .addSubcommand((sub) => sub.setName('global')
     .setDescription('Show a player’s relative global leaderboard position')
     .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash username').setRequired(true).setMaxLength(50))
@@ -481,15 +543,68 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .addChoices({ name: 'Daily', value: 'daily' }, { name: 'Weekly Demon', value: 'weekly' }, { name: 'Event', value: 'event' }))
     .addBooleanOption((opt) => opt.setName('detailed').setDescription('Show extra level info').setRequired(false)));
 async function execute(interaction) {
+    const sub = interaction.options.getSubcommand();
+    if (sub === 'link') {
+        if (typeof interaction.showModal !== 'function') {
+            await interaction.reply({ content: 'Usa `/gd link` como comando slash para abrir el formulario de verificación.', flags: discord_js_1.MessageFlags.Ephemeral });
+            return;
+        }
+        const existing = await gdLinks.getLinkByDiscord(interaction.user.id).catch(() => null);
+        if (existing) {
+            await interaction.reply({
+                content: `Ya tienes vinculada tu cuenta de Geometry Dash **${existing.gdUsername}** (\`${existing.accountId}\`). Usa \`/gd unlink\` primero si quieres cambiarla.`,
+                flags: discord_js_1.MessageFlags.Ephemeral,
+            });
+            return;
+        }
+        const modal = new discord_js_1.ModalBuilder()
+            .setCustomId(`${exports.GD_MODAL_PREFIX}link`)
+            .setTitle('Vincular cuenta de Geometry Dash')
+            .addComponents(new discord_js_1.ActionRowBuilder().addComponents(new discord_js_1.TextInputBuilder()
+            .setCustomId('gd_name')
+            .setLabel('Tu username de Geometry Dash')
+            .setPlaceholder('Escríbelo exactamente como sale en el juego')
+            .setStyle(discord_js_1.TextInputStyle.Short)
+            .setMinLength(3)
+            .setMaxLength(20)
+            .setRequired(true)));
+        await interaction.showModal(modal);
+        return;
+    }
+    if (sub === 'unlink') {
+        await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+        const removed = await gdLinks.deleteLink(interaction.user.id).catch(() => false);
+        linkSessions.delete(interaction.user.id);
+        await interaction.editReply({
+            content: removed
+                ? 'Tu cuenta de Geometry Dash fue desvinculada correctamente.'
+                : 'No tenías ninguna cuenta de Geometry Dash vinculada.',
+        });
+        return;
+    }
     await interaction.deferReply();
     const lang = await languageOf(interaction);
-    const sub = interaction.options.getSubcommand();
     if (sub === 'profile') {
-        const username = interaction.options.getString('username', true);
+        const rawUser = interaction.options.getString('username');
+        const discordTarget = interaction.options.getUser('discord');
         const detailed = interaction.options.getBoolean('detailed') ?? false;
-        const profile = await gp.fetchGDProfile(username);
+        let query = rawUser?.trim() || '';
+        if (!query) {
+            const targetId = discordTarget?.id || interaction.user.id;
+            const linked = await gdLinks.getLinkByDiscord(targetId).catch(() => null);
+            if (!linked) {
+                await interaction.editReply({
+                    content: discordTarget
+                        ? `<@${discordTarget.id}> no tiene ninguna cuenta de Geometry Dash vinculada.`
+                        : 'No tienes una cuenta vinculada todavía. Escribe un `username` o vincula la tuya con `/gd link`.',
+                });
+                return;
+            }
+            query = linked.accountId || linked.gdUsername;
+        }
+        const profile = await gp.fetchGDProfile(query);
         if (!profile) {
-            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${username}\`.` });
+            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${query}\`.` });
             return;
         }
         await interaction.editReply(await buildProfilePayload(profile, detailed));
@@ -634,10 +749,59 @@ async function handleGdButton(interaction) {
     const parts = raw.split(':');
     const action = parts[0];
     const lang = await languageOf(interaction);
+    await interaction.deferUpdate();
+    if (action === 'vcheck') {
+        const session = linkSessions.get(interaction.user.id);
+        if (!session || Date.now() > session.expiresAt) {
+            linkSessions.delete(interaction.user.id);
+            await interaction.editReply({
+                components: [{
+                        type: 17, accent_color: null, spoiler: false,
+                        components: [{ type: 10, content: 'El código de verificación venció. Ejecuta `/gd link` de nuevo.' }],
+                    }],
+                flags: discord_js_1.MessageFlags.IsComponentsV2,
+            });
+            return;
+        }
+        const { items } = await gp.fetchAccountCommentsPage(session.accountId, 0, { noCache: true });
+        const found = items.some((c) => c.text.toUpperCase().includes(session.code.toUpperCase()));
+        if (!found) {
+            await interaction.editReply(buildVerifyCard(session, '❌ Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.'));
+            return;
+        }
+        await gdLinks.saveLink({
+            discordUserId: interaction.user.id,
+            accountId: session.accountId,
+            playerId: session.playerId,
+            gdUsername: session.gdUsername,
+        });
+        linkSessions.delete(interaction.user.id);
+        await interaction.editReply({
+            components: [{
+                    type: 17, accent_color: null, spoiler: false,
+                    components: [{
+                            type: 10,
+                            content: `### ✅ Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
+                        }],
+                }],
+            flags: discord_js_1.MessageFlags.IsComponentsV2,
+        });
+        return;
+    }
+    if (action === 'vcancel') {
+        linkSessions.delete(interaction.user.id);
+        await interaction.editReply({
+            components: [{
+                    type: 17, accent_color: null, spoiler: false,
+                    components: [{ type: 10, content: 'Verificación cancelada.' }],
+                }],
+            flags: discord_js_1.MessageFlags.IsComponentsV2,
+        });
+        return;
+    }
     if (action === 'dwe') {
         const kind = (parts[1] === 'weekly' || parts[1] === 'event' ? parts[1] : 'daily');
         const index = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
-        await interaction.deferUpdate();
         const level = await gp.fetchDWE(kind, index);
         if (!level)
             return;
@@ -650,7 +814,6 @@ async function handleGdButton(interaction) {
     if (action === 'top') {
         const stat = (parts[1] === 'cp' ? 'cp' : 'stars');
         const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
-        await interaction.deferUpdate();
         const rows = await gp.fetchTopLeaderboard(stat);
         if (!rows.length)
             return;
@@ -661,21 +824,27 @@ async function handleGdButton(interaction) {
         const playerId = parts[1] || '';
         const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
         const uname = parts.slice(3).join(':') || playerId;
-        const isPagination = interaction.message?.components?.some((r) => JSON.stringify(r).includes(`${exports.GD_BTN_PREFIX}lvls:${playerId}:`));
-        if (isPagination && page > 0)
-            await interaction.deferUpdate();
-        else
-            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         const apiPage = Math.floor((page * 5) / 10);
         const offset = (page * 5) % 10;
         const rawLevels = await gp.searchGDLevels(uname, { playerId, count: 10, page: apiPage });
         const slice = rawLevels.slice(offset, offset + 5);
-        if (!slice.length) {
-            await interaction.editReply({ content: `No se encontraron más niveles de **${uname}**.` });
+        if (!slice.length)
             return;
-        }
         const hasMore = rawLevels.length > offset + 5 || rawLevels.length >= 10;
         await interaction.editReply(buildLevelByPayload(slice, uname, playerId, page, hasMore));
+        return;
+    }
+    if (action === 'lvl') {
+        const levelId = parts[1] || '';
+        const levels = await gp.searchGDLevels(levelId, { count: 1 });
+        const level = levels[0];
+        if (!level)
+            return;
+        const [thumbUrl, aredlRank] = await Promise.all([
+            gp.fetchThumbUrl(level.id),
+            level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
+        ]);
+        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
         return;
     }
     if (action === 'lcmt') {
@@ -683,19 +852,12 @@ async function handleGdButton(interaction) {
         const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
         const mode = parseInt(parts[3] || '0', 10) === 1 ? 1 : 0;
         const levelName = parts.slice(4).join(':') || `Level ${levelId}`;
-        const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
-        if (alreadyComments)
-            await interaction.deferUpdate();
-        else
-            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         const apiPage = Math.floor((page * 5) / 10);
         const offset = (page * 5) % 10;
         const { items, total } = await gp.fetchLevelCommentsPage(levelId, apiPage, mode);
         const slice = items.slice(offset, offset + 5);
-        if (!slice.length) {
-            await interaction.editReply({ content: `No se encontraron comentarios para **${levelName}**.` });
+        if (!slice.length)
             return;
-        }
         await interaction.editReply(buildLevelCommentsPayload(levelId, levelName, slice, total, page, mode));
         return;
     }
@@ -703,59 +865,28 @@ async function handleGdButton(interaction) {
         const accountId = parts[1] || '';
         const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
         const uname = parts.slice(3).join(':') || accountId;
-        const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
-        if (alreadyComments)
-            await interaction.deferUpdate();
-        else
-            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         const apiPage = Math.floor((page * 5) / 10);
         const offset = (page * 5) % 10;
         const { items, total } = await gp.fetchAccountCommentsPage(accountId, apiPage);
         const slice = items.slice(offset, offset + 5);
-        if (!slice.length) {
-            await interaction.editReply({ content: `No hay comentarios públicos en el perfil de **${uname}**.` });
+        if (!slice.length)
             return;
-        }
         await interaction.editReply(buildAccountCommentsPayload(accountId, uname, slice, total, page));
         return;
     }
-    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
     if (action === 'stats') {
         const accountId = parts[1] || '';
         const profile = await gp.fetchGDProfile(accountId);
-        if (!profile) {
-            await interaction.editReply({ content: 'No se pudieron cargar las estadísticas detalladas.' });
+        if (!profile)
             return;
-        }
-        const statsBuf = await gp.renderDetailedStatsBuffer(profile).catch(() => null);
-        if (!statsBuf) {
-            await interaction.editReply({ content: 'No se pudo generar la imagen de estadísticas.' });
-            return;
-        }
-        await interaction.editReply({
-            components: [{
-                    type: 17,
-                    accent_color: null,
-                    spoiler: false,
-                    components: [
-                        { type: 10, content: `### ${em('demon')} ${profile.username}'s Detailed Stats` },
-                        { type: 14, divider: true, spacing: 1 },
-                        { type: 12, items: [{ media: { url: 'attachment://detailed.png' }, description: null, spoiler: false }] },
-                    ],
-                }],
-            files: [new discord_js_1.AttachmentBuilder(statsBuf, { name: 'detailed.png' })],
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(await buildProfilePayload(profile, true));
         return;
     }
     if (action === 'prof') {
         const target = parts.slice(1).join(':');
         const profile = await gp.fetchGDProfile(target);
-        if (!profile) {
-            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${target}\`.` });
+        if (!profile)
             return;
-        }
         await interaction.editReply(await buildProfilePayload(profile, false));
     }
 }
@@ -765,27 +896,46 @@ async function handleGdSelect(interaction) {
     if (!picked)
         return;
     const lang = await languageOf(interaction);
-    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+    await interaction.deferUpdate();
     if (kind === 'prof') {
         const profile = await gp.fetchGDProfile(picked);
-        if (!profile) {
-            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${picked}\`.` });
+        if (!profile)
             return;
-        }
         await interaction.editReply(await buildProfilePayload(profile, false));
         return;
     }
     if (kind === 'lvl') {
         const levels = await gp.searchGDLevels(picked, { count: 1 });
         const level = levels[0];
-        if (!level) {
-            await interaction.editReply({ content: `No se encontró el nivel \`${picked}\`.` });
+        if (!level)
             return;
-        }
         const [thumbUrl, aredlRank] = await Promise.all([
             gp.fetchThumbUrl(level.id),
             level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
         ]);
         await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
     }
+}
+async function handleGdModal(interaction) {
+    if (interaction.customId !== `${exports.GD_MODAL_PREFIX}link`)
+        return;
+    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+    const existing = await gdLinks.getLinkByDiscord(interaction.user.id).catch(() => null);
+    if (existing) {
+        await interaction.editReply({ content: `Ya tienes vinculada tu cuenta **${existing.gdUsername}**. Usa \`/gd unlink\` primero si quieres cambiarla.` });
+        return;
+    }
+    const name = interaction.fields.getTextInputValue('gd_name').trim();
+    const profile = await gp.fetchGDProfile(name);
+    if (!profile?.accountID) {
+        await interaction.editReply({ content: `No se encontró ninguna cuenta registrada de Geometry Dash con el usuario \`${name}\`.` });
+        return;
+    }
+    const takenBy = await gdLinks.getLinkByAccountId(String(profile.accountID)).catch(() => null);
+    if (takenBy && takenBy.discordUserId !== interaction.user.id) {
+        await interaction.editReply({ content: `La cuenta **${profile.username}** ya está vinculada a otro usuario de Discord.` });
+        return;
+    }
+    const session = createLinkSession(interaction.user.id, profile);
+    await interaction.editReply(buildVerifyCard(session));
 }
