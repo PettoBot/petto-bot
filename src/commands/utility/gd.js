@@ -38,34 +38,42 @@ function buildLevelCard(level, lang, extra = {}) {
         ? `\n${em('info')} Objetos: **${formatNumber(lang, Number(level.objects ?? 0))}** · Versión: **${level.gameVersion || '?'}** · Orbs: **${formatNumber(lang, Number(level.orbs ?? 0))}**`
         : '';
     const headerParts = [
-        ...(extra.badgeTitle ? [extra.badgeTitle] : []),
         `### __${level.name}__ by ${level.author || 'Unknown'}`,
     ];
     if (level.description && level.description !== '(Sin descripción)' && level.description !== '(No description provided)') {
-        headerParts.push(`**Descripción:** ${String(level.description).slice(0, 240)}`, '');
+        headerParts.push(`**Description:** ${String(level.description).slice(0, 240)}`, '');
     }
-    headerParts.push(`${em('download')} ${dl}`, `${likeEmoji} ${likes}`, `${em('clock')} ${level.length || '?'}  ${tier}${stars}${level.difficulty || 'NA'}${Number(level.coins ?? 0) > 0 ? ` · ${em('usercoin')} ${level.coins}` : ''}`);
+    headerParts.push(`${em('download')} ${dl}`, `${likeEmoji} ${likes}`, `${em('clock')} ${level.length || '?'}`);
+    if (extra.badgeTitle) {
+        headerParts.push(extra.badgeTitle);
+    }
+    else {
+        headerParts.push(`${tier}${stars}${level.difficulty || 'NA'}${Number(level.coins ?? 0) > 0 ? ` · ${em('usercoin')} ${level.coins}` : ''}`);
+    }
     if (aredl)
         headerParts.push(aredl.trim());
     const detailLines = [
-        `**ID del nivel:** ${level.id}`,
-        Number(level.objects ?? 0) > 0 ? `**Objetos:** ${formatNumber(lang, Number(level.objects))}` : null,
-        `**Versión:** ${level.version || 1}`,
-        ...(extra.detailed ? [
-            level.gameVersion ? `**Versión del juego:** ${level.gameVersion}` : null,
-            Number(level.orbs ?? 0) > 0 ? `**Orbes:** ${formatNumber(lang, Number(level.orbs))}` : null,
-        ] : []),
+        `**Level ID:** ${level.id}`,
+        Number(level.objects ?? 0) > 0 ? `**Objects:** ${formatNumber(lang, Number(level.objects))}` : null,
+        `**Version:** ${level.version || 1}`,
+        level.gameVersion ? `**Game Version:** ${level.gameVersion}` : null,
+        Number(level.copiedID ?? 0) > 0 ? `**Original Copy:** ${level.copiedID}` : null,
+        level.twoPlayer ? '**2-Player:** Yes' : null,
+        extra.detailed && Number(level.orbs ?? 0) > 0 ? `**Orbs:** ${formatNumber(lang, Number(level.orbs))}` : null,
     ].filter(Boolean);
     const songIdNum = Number(level.songID ?? 0);
-    const isCustomSong = songIdNum > 100;
+    const isMusicLib = songIdNum >= 10_000_000;
+    const isNewgrounds = songIdNum > 100 && !isMusicLib;
+    const songMetaLines = [
+        `${em('music')} __${level.songName || 'Official Song'}__ by ${level.songAuthor || 'RobTop'}`,
+        isMusicLib ? `Music Library ID: ${songIdNum}` : isNewgrounds ? `Newgrounds ID: ${songIdNum}` : null,
+        `${Number(level.songCount ?? 1)} Song · ${Number(level.sfxCount ?? 0)} SFX`,
+    ].filter(Boolean);
     const songSection = {
         type: 9,
-        components: [{
-                type: 10,
-                content: `${em('music')} __${level.songName || 'Official Song'}__ by ${level.songAuthor || 'RobTop'}${isCustomSong ? `\nNewgrounds ID: ${songIdNum}` : ''}`,
-            }],
-        ...(isCustomSong ? {
-            accessory: { type: 2, style: 5, url: `https://www.newgrounds.com/audio/listen/${songIdNum}`, label: 'Descargar' },
+        components: [{ type: 10, content: songMetaLines.join('\n') }],
+        ...(isNewgrounds ? {
+            accessory: { type: 2, style: 5, url: `https://www.newgrounds.com/audio/listen/${songIdNum}`, label: 'Download' },
         } : {}),
     };
     const inner = [
@@ -77,7 +85,7 @@ function buildLevelCard(level, lang, extra = {}) {
         { type: 14, divider: true, spacing: 2 },
         { type: 10, content: detailLines.join('\n') },
         { type: 14, divider: true, spacing: 2 },
-        isCustomSong ? songSection : songSection.components[0],
+        isNewgrounds ? songSection : songSection.components[0],
     ];
     if (extra.thumbUrl && !extra.thumbUrl.endsWith('noThumb.png')) {
         inner.push({ type: 14, divider: true, spacing: 2 });
@@ -337,7 +345,12 @@ async function execute(interaction) {
             await interaction.editReply({ content: 'No se pudo obtener el nivel actual desde los servidores de Geometry Dash.' });
             return;
         }
-        const badgeTitle = kind === 'daily' ? `${em('daily')} **Daily Level**` : kind === 'weekly' ? `${em('weekly')} **Weekly Demon**` : `${em('event')} **Event Level**`;
+        const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
+        const badgeTitle = kind === 'daily'
+            ? `${em('daily')} Daily${numTag}`
+            : kind === 'weekly'
+                ? `${em('weekly')} Weekly${numTag}`
+                : `${em('event')} Event${numTag}`;
         const thumbUrl = await gp.fetchThumbUrl(level.id);
         await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed }));
     }

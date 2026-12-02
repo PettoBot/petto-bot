@@ -376,6 +376,10 @@ function parseBoomlingsLevel(
   const likes = parseInt(kv['14'] ?? '0', 10) || 0;
   const gv = parseInt(kv['13'] ?? '22', 10) || 22;
 
+  const songIds = kv['52'] ? kv['52'].split(',').filter(Boolean) : [];
+  const sfxIds = kv['53'] ? kv['53'].split(',').filter(Boolean) : [];
+  const copiedID = parseInt(kv['30'] ?? '0', 10) || 0;
+
   return {
     id: kv['1'] || '',
     name: kv['2'] || 'Sin nombre',
@@ -401,10 +405,14 @@ function parseBoomlingsLevel(
     coins: parseInt(kv['37'] ?? '0', 10) || 0,
     verifiedCoins: kv['38'] === '1',
     objects: parseInt(kv['45'] ?? '0', 10) || 0,
+    copiedID,
+    twoPlayer: kv['31'] === '1',
     gameVersion: gv >= 20 ? `${(gv / 10).toFixed(1)}` : `1.${gv}`,
     songID: customSongId || officialIdx,
     songName: songInfo?.name || OFFICIAL_SONGS[officialIdx + 1] || 'Official Song',
     songAuthor: songInfo?.author || 'RobTop',
+    songCount: Math.max(1, songIds.length),
+    sfxCount: sfxIds.length,
   };
 }
 
@@ -476,15 +484,27 @@ export async function searchGDLevels(
 }
 
 export async function fetchDWE(kind: 'daily' | 'weekly' | 'event'): Promise<Record<string, any> | null> {
-  const levelCode = kind === 'daily' ? '-1' : kind === 'weekly' ? '-2' : '-3';
-  const raw = await boomlingsPost('downloadGJLevel22.php', { levelID: levelCode });
+  const listType = kind === 'daily' ? '21' : kind === 'weekly' ? '22' : '23';
+  const [raw, dailyMeta] = await Promise.all([
+    boomlingsPost('getGJLevels21.php', { type: listType, page: '0' }),
+    kind === 'event'
+      ? Promise.resolve(null)
+      : boomlingsPost('getGJDailyLevel.php', { type: kind === 'daily' ? '0' : '1' }),
+  ]);
   if (!raw) return null;
-  const kv = parseKv(raw.split('#')[0]);
-  const realId = kv['1'];
-  if (!realId) return null;
-  // Enrich with creator name & song info via getGJLevels21
-  const enriched = await searchGDLevels(realId, { count: 1 });
-  return enriched[0] ?? parseBoomlingsLevel(kv);
+  const levels = parseBoomlingsLevelList(raw);
+  const level = levels[0];
+  if (!level) return null;
+  let dweNumber: number | null = null;
+  if (dailyMeta) {
+    const rawNum = parseInt(dailyMeta.split('|')[0] || '0', 10) || 0;
+    if (rawNum > 0) dweNumber = kind === 'weekly' && rawNum > 100000 ? rawNum - 100000 : rawNum;
+  } else if (kind === 'event') {
+    const totalPart = raw.split('#')[3] || '';
+    const totalNum = parseInt(totalPart.split(':')[0] || '0', 10) || 0;
+    if (totalNum > 0) dweNumber = totalNum;
+  }
+  return { ...level, dweNumber, dweKind: kind };
 }
 
 export async function fetchGDLeaderboard(accountId: string | number, stat: 'stars' | 'moons' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
