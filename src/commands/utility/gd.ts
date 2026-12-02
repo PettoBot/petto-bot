@@ -249,8 +249,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const username = interaction.options.getString('username', true);
     const rating = interaction.options.getString('rating');
     const profile = await gp.fetchGDProfile(username);
-    const raw = profile?.accountID
-      ? await gp.searchGDLevels(username, { accountId: String(profile.accountID), count: 10 })
+    const raw = profile?.playerID
+      ? await gp.searchGDLevels(username, { playerId: String(profile.playerID), count: 10 })
       : await gp.searchGDLevels(username, { creator: true, count: 10 });
     const levels = raw.filter((lv) => matchesRating(lv, rating)).slice(0, 5);
     if (!levels.length) {
@@ -280,7 +280,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const detailed = interaction.options.getBoolean('detailed') ?? false;
     const level = await gp.fetchDWE(kind);
     if (!level) {
-      await interaction.editReply({ content: 'No se pudo obtener el nivel actual desde GDBrowser.' });
+      await interaction.editReply({ content: 'No se pudo obtener el nivel actual desde los servidores de Geometry Dash.' });
       return;
     }
     const badgeTitle = kind === 'daily' ? `${em('daily')} **Daily Level**` : kind === 'weekly' ? `${em('weekly')} **Weekly Demon**` : `${em('event')} **Event Level**`;
