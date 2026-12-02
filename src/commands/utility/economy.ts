@@ -2,15 +2,19 @@
 import { EmbedBuilder, SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, GuildMember } from 'discord.js';
 const economy = require('../../db/serverEconomy') as typeof import('../../db/serverEconomy');
+const ne = require('../../engines/ne') as typeof import('../../engines/ne');
 const { t, languageOf, formatNumber } = require('../../i18n') as { t(lang: string, key: string, vars?: Record<string, string | number>): string; languageOf(interaction: unknown): Promise<string>; formatNumber(lang: string, n: number): string };
 const say = (content: string) => ({ content, flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] as const } });
 function msg(lang: string, key: string, vars: Record<string, string | number> = {}): string { return t(lang, `economy.${key}`, vars); }
 function messageFor(settings: import('../../db/serverEconomy').EconomySettings, lang: string, key: string, vars: Record<string, string | number> = {}, fallbackKey = key): string {
-  const template = settings.messages[key];
-  if (!template) return msg(lang, fallbackKey, vars);
-  return Object.entries(vars).reduce((value, [name, replacement]) => value.replaceAll(`{${name}}`, String(replacement)), template).slice(0, 1800);
+  const raw = settings.messages[key];
+  if (!raw) return msg(lang, fallbackKey, vars);
+  const variants = raw.split('||').map((s) => s.trim()).filter(Boolean);
+  const template = variants.length > 1 ? variants[ne.pickIndex(variants.length)] : (variants[0] ?? raw);
+  const enriched = { symbol: settings.currency.symbol, currency: settings.currency.name, ...vars };
+  return Object.entries(enriched).reduce((value, [name, replacement]) => value.replaceAll(`{${name}}`, String(replacement)), template).slice(0, 1800);
 }
-const money = (lang: string, value: number) => formatNumber(lang, Math.max(0, Math.floor(value)));
+const money = (lang: string, value: number) => ne.formatCurrency(Math.max(0, Math.floor(value)), lang);
 const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
 
 export const registerSlash = true;

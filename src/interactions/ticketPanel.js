@@ -44,4 +44,4 @@ async function handleSelect(interaction, deps = {}) {
   return openFromKey(interaction, interaction.values[0], 'tk_open_select', deps);
 }
 
-module.exports = { handleButton, handleSelect };
+module.exports = { handleButton, handleSelect, openFromKey };

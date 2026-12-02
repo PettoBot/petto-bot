@@ -8,6 +8,7 @@ const { templatePayload } = require('../utils/templatedMessage');
 const { addRoles, isGone, reportDeadRoles } = require('../utils/deadRoles');
 const { t, languageOf } = require('../i18n');
 const { sendDm } = require('../utils/dmOrigin');
+const { openFromKey } = require('./ticketPanel');
 
 // A button that posts in the channel can be clicked by anyone, so the same member waits a few seconds between posts.
 const PUBLIC_COOLDOWN_MS = 5_000;
@@ -96,14 +97,26 @@ async function answerWithEmbed(interaction, embed, summary, lang) {
   return interaction.reply(ephemeral);
 }
 
-async function handleButton(interaction) {
-  const lang = await languageOf(interaction);
-  const action = decodeCustomId(interaction.customId);
+async function runDecodedAction(interaction, action, lang) {
   if (!action || !interaction.guild || !interaction.member) return say(interaction, t(lang, 'embeds.action.gone'));
+  // Opening a ticket may show a modal form, which Discord requires as the very first response.
+  if (action.ticket) return openFromKey(interaction, action.ticket, 'eb_ticket');
   const roles = await changeRoles(interaction, action, lang);
   if (roles.stop) return undefined;
   if (action.embed) return answerWithEmbed(interaction, action.embed, roles.text, lang);
   return say(interaction, roles.text || t(lang, 'automation.responder.nothing'));
 }
 
-module.exports = { handleButton, planRoles };
+async function handleButton(interaction) {
+  const lang = await languageOf(interaction);
+  const action = decodeCustomId(interaction.customId);
+  return runDecodedAction(interaction, action, lang);
+}
+
+async function handleSelect(interaction) {
+  const lang = await languageOf(interaction);
+  const action = decodeCustomId(interaction.values?.[0]);
+  return runDecodedAction(interaction, action, lang);
+}
+
+module.exports = { handleButton, handleSelect, planRoles };
