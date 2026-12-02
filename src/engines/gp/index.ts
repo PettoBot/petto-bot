@@ -693,21 +693,36 @@ export async function fetchLevelComments(levelId: string | number, page = 0, mod
 }
 
 export async function fetchGDLeaderboard(accountId: string | number, stat: 'stars' | 'moons' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
+  const targetId = String(accountId);
+  // If a GD bot account (GD_ACCOUNT_ID + GD_GJP2) is configured, Boomlings returns exact relative neighbors!
+  const botAcc = String(process.env.GD_ACCOUNT_ID || '').trim();
+  const botGjp2 = String(process.env.GD_GJP2 || '').trim();
+  if (botAcc && botGjp2 && stat !== 'cp') {
+    const relRaw = await boomlingsPost('getGJScores20.php', {
+      accountID: targetId,
+      gjp2: botGjp2,
+      type: 'relative',
+      count: '50',
+    });
+    if (relRaw) {
+      const relRows = relRaw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
+      if (relRows.length) return relRows;
+    }
+  }
+
   const type = stat === 'cp' ? 'creators' : 'top';
   const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
   const rows: Array<Record<string, any>> = raw
     ? raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)))
     : [];
-  const targetId = String(accountId);
   const idx = rows.findIndex((r) => String(r.accountID) === targetId);
   if (idx >= 0) {
-    const start = Math.max(0, idx - 4);
-    return rows.slice(start, start + 10);
+    const start = Math.max(0, idx - 5);
+    return rows.slice(start, start + 11);
   }
-  // Target player is outside top 100: show target player's own rank + top 9
   const infoRaw = await boomlingsPost('getGJUserInfo20.php', { targetAccountID: targetId });
   const self = infoRaw ? parseBoomlingsProfile(parseKv(infoRaw)) : null;
-  if (self && self.username) return [self, ...rows.slice(0, 9)];
+  if (self && self.username) return [...rows.slice(0, 5), self];
   return rows.slice(0, 10);
 }
 
