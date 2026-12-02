@@ -5803,3 +5803,43 @@ alter table server_economy_coupon_uses enable row level security;
 alter table server_economy_cooldowns enable row level security;
 alter table server_economy_inventory enable row level security;
 alter table server_economy_drops enable row level security;
+
+-- ── Geometry Dash (Motor GP1: Hardest List + automatic alerts) ────────────────
+create table if not exists gd_hardest_config (
+  guild_id       text primary key,
+  channel_id     text,
+  log_channel_id text,
+  top_channel_id text,
+  top_message_id text,
+  entries        jsonb not null default '[]'::jsonb,
+  pending        jsonb not null default '{}'::jsonb,
+  updated_at     timestamptz not null default now()
+);
+alter table gd_hardest_config enable row level security;
+
+create table if not exists gd_notify_config (
+  guild_id          text primary key,
+  rated_channel_id  text,
+  rated_role_id     text,
+  daily_channel_id  text,
+  daily_role_id     text,
+  weekly_channel_id text,
+  weekly_role_id    text,
+  event_channel_id  text,
+  event_role_id     text,
+  show_banner       boolean not null default true,
+  show_description  boolean not null default false,
+  show_buttons      boolean not null default true,
+  updated_at        timestamptz not null default now()
+);
+alter table gd_notify_config add column if not exists show_banner boolean not null default true;
+alter table gd_notify_config add column if not exists show_description boolean not null default false;
+alter table gd_notify_config add column if not exists show_buttons boolean not null default true;
+alter table gd_notify_config enable row level security;
+
+create table if not exists gd_notify_state (
+  kind       text primary key,
+  last_key   text not null,
+  updated_at timestamptz not null default now()
+);
+alter table gd_notify_state enable row level security;

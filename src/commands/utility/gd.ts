@@ -6,6 +6,7 @@ const crypto = require('node:crypto') as typeof import('node:crypto');
 const gp = require('../../engines/gp') as typeof import('../../engines/gp');
 const gdLinks = require('../../db/gdLinks') as typeof import('../../db/gdLinks');
 const gdNotify = require('../../db/gdNotify') as typeof import('../../db/gdNotify');
+const gdNotifier = require('../../utils/gdNotifier') as typeof import('../../utils/gdNotifier');
 const { formatNumber, languageOf } = require('../../i18n') as {
   languageOf(interaction: unknown): Promise<string>;
   formatNumber(lang: string, n: number): string;
@@ -776,7 +777,8 @@ export const data = new SlashCommandBuilder()
           .setRequired(false),
       )
       .addRoleOption((opt) => opt.setName('role').setDescription('Optional role to mention on each alert').setRequired(false))
-      .addBooleanOption((opt) => opt.setName('disable').setDescription('Disable this alert type').setRequired(false)),
+      .addBooleanOption((opt) => opt.setName('disable').setDescription('Disable this alert type').setRequired(false))
+      .addBooleanOption((opt) => opt.setName('test').setDescription('Send a test alert right now with the latest level').setRequired(false)),
   );
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -862,8 +864,24 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     const disable = interaction.options.getBoolean('disable') ?? false;
+    const isTest = interaction.options.getBoolean('test') ?? false;
     const channel = interaction.options.getChannel('channel');
     const role = interaction.options.getRole('role');
+
+    if (isTest) {
+      if (kind !== 'rated' && kind !== 'daily' && kind !== 'weekly' && kind !== 'event') {
+        await interaction.editReply({ content: 'Elige `rated`, `daily`, `weekly` o `event` para enviar una prueba.' });
+        return;
+      }
+      const res = await gdNotifier.sendTestNotification(interaction.client, interaction.guildId, kind, channel?.id ?? interaction.channelId);
+      await interaction.editReply({
+        content: res.ok
+          ? `✅ Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
+          : `❌ ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
     const keyMap: Record<string, { ch: keyof typeof cfg; role: keyof typeof cfg; label: string }> = {
       rated: { ch: 'ratedChannelId', role: 'ratedRoleId', label: 'Rated Levels' },
       daily: { ch: 'dailyChannelId', role: 'dailyRoleId', label: 'Daily Level' },

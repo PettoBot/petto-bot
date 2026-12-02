@@ -237,6 +237,7 @@ module.exports = {
   'cmd.utility.gd.notify.opt.channel.desc': 'Channel where alerts will be posted',
   'cmd.utility.gd.notify.opt.role.desc': 'Optional role to mention on each alert',
   'cmd.utility.gd.notify.opt.disable.desc': 'Disable this alert type',
+  'cmd.utility.gd.notify.opt.test.desc': 'Send a test alert right now with the latest level',
   'cmd.utility.globalranking.desc': 'Hide yourself from the user ranking of the public stats page, or show up again.',
   'cmd.utility.globalranking.on.desc': 'Show your name and avatar in the ranking again.',
   'cmd.utility.globalranking.off.desc': 'Hide yourself from the ranking.',
