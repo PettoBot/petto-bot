@@ -998,13 +998,17 @@ async function loadBMFonts() {
     };
     return bmFontsCache;
 }
-function drawBMText(ctx, font, text, x, y, scale, align = 'center') {
+function bmTextWidth(font, text, scale) {
     let w = 0;
     for (const ch of text) {
         const g = font.chars[ch.charCodeAt(0)];
         if (g)
             w += g.xa * scale;
     }
+    return w;
+}
+function drawBMText(ctx, font, text, x, y, scale, align = 'center') {
+    const w = bmTextWidth(font, text, scale);
     let curX = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
     for (const ch of text) {
         const g = font.chars[ch.charCodeAt(0)];
@@ -1078,8 +1082,14 @@ async function renderDetailedStatsBuffer(profile) {
         const span = (n - 1) * COL_STEP;
         const firstCX = Math.round((W - span) / 2);
         if (fonts) {
-            drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, Math.round(W * 0.34), rowY + 12, HDR_S);
-            drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, Math.round(W * 0.67), rowY + 12, HDR_S);
+            const classicStr = `Classic: ${fmt(cTot)}`;
+            const platStr = `Platformer: ${fmt(pTot)}`;
+            const cW = bmTextWidth(fonts.gold, classicStr, HDR_S);
+            const pW = bmTextWidth(fonts.orange, platStr, HDR_S);
+            const hdrGap = 76;
+            const hdrLeft = Math.round((W - (cW + hdrGap + pW)) / 2);
+            drawBMText(ctx, fonts.gold, classicStr, hdrLeft, rowY + 12, HDR_S, 'left');
+            drawBMText(ctx, fonts.orange, platStr, Math.round(hdrLeft + cW + hdrGap), rowY + 12, HDR_S, 'left');
         }
         const faceCY = rowY + 132;
         const numY = rowY + 206;
