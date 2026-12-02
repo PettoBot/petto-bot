@@ -333,6 +333,9 @@ function buildPseudoInteraction(message, { commandName, subcommand, subcommandGr
         return file;
       },
     },
+    inGuild() {
+      return Boolean(message.guild);
+    },
     get deferred() {
       return deferredFlag;
     },
