@@ -933,6 +933,9 @@ function startServer(client) {
           if ('weeklyRoleId' in n) notify.weeklyRoleId = optId(n.weeklyRoleId);
           if ('eventChannelId' in n) notify.eventChannelId = optId(n.eventChannelId);
           if ('eventRoleId' in n) notify.eventRoleId = optId(n.eventRoleId);
+          if (typeof n.showBanner === 'boolean') notify.showBanner = n.showBanner;
+          if (typeof n.showDescription === 'boolean') notify.showDescription = n.showDescription;
+          if (typeof n.showButtons === 'boolean') notify.showButtons = n.showButtons;
           notify = await gdNotify.saveNotifyConfig(access.guild.id, notify);
         }
 

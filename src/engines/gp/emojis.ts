@@ -9,6 +9,7 @@ export interface GdEmojiEntry {
 
 export const GD_EMOJIS: Record<string, GdEmojiEntry> = {
   star:       { name: 'STAR',          id: '1577556851086589983', fallback: '⭐' },
+  ratedstar:  { name: 'star2',         id: '1577769897717530826', fallback: '⭐' },
   moon:       { name: 'MOON',          id: '1577556852957253632', fallback: '🌙' },
   coin:       { name: 'secretcoins',   id: '1577556858191872080', fallback: '🪙' },
   usercoin:   { name: 'UserCoin',      id: '1577556856371683328', fallback: '⚪' },

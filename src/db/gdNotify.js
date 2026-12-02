@@ -24,8 +24,14 @@ async function ensureTables() {
       weekly_role_id    TEXT,
       event_channel_id  TEXT,
       event_role_id     TEXT,
+      show_banner       BOOLEAN NOT NULL DEFAULT TRUE,
+      show_description  BOOLEAN NOT NULL DEFAULT FALSE,
+      show_buttons      BOOLEAN NOT NULL DEFAULT TRUE,
       updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_banner BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_description BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_buttons BOOLEAN NOT NULL DEFAULT TRUE;
     CREATE TABLE IF NOT EXISTS gd_notify_state (
       kind       TEXT PRIMARY KEY,
       last_key   TEXT NOT NULL,
@@ -41,6 +47,9 @@ function emptyConfig(guildId) {
         dailyChannelId: null, dailyRoleId: null,
         weeklyChannelId: null, weeklyRoleId: null,
         eventChannelId: null, eventRoleId: null,
+        showBanner: true,
+        showDescription: false,
+        showButtons: true,
     };
 }
 function mapRow(r) {
@@ -54,6 +63,9 @@ function mapRow(r) {
         weeklyRoleId: r.weekly_role_id || null,
         eventChannelId: r.event_channel_id || null,
         eventRoleId: r.event_role_id || null,
+        showBanner: r.show_banner !== false,
+        showDescription: Boolean(r.show_description),
+        showButtons: r.show_buttons !== false,
     };
 }
 async function getNotifyConfig(guildId) {
@@ -67,8 +79,9 @@ async function saveNotifyConfig(guildId, cfg) {
     const next = { ...cur, ...cfg, guildId: String(guildId) };
     await getPrimaryPool().query(`INSERT INTO gd_notify_config (
        guild_id, rated_channel_id, rated_role_id, daily_channel_id, daily_role_id,
-       weekly_channel_id, weekly_role_id, event_channel_id, event_role_id, updated_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+       weekly_channel_id, weekly_role_id, event_channel_id, event_role_id,
+       show_banner, show_description, show_buttons, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
      ON CONFLICT (guild_id) DO UPDATE SET
        rated_channel_id  = EXCLUDED.rated_channel_id,
        rated_role_id     = EXCLUDED.rated_role_id,
@@ -78,12 +91,16 @@ async function saveNotifyConfig(guildId, cfg) {
        weekly_role_id    = EXCLUDED.weekly_role_id,
        event_channel_id  = EXCLUDED.event_channel_id,
        event_role_id     = EXCLUDED.event_role_id,
+       show_banner       = EXCLUDED.show_banner,
+       show_description  = EXCLUDED.show_description,
+       show_buttons      = EXCLUDED.show_buttons,
        updated_at        = NOW()`, [
         next.guildId,
         next.ratedChannelId, next.ratedRoleId,
         next.dailyChannelId, next.dailyRoleId,
         next.weeklyChannelId, next.weeklyRoleId,
         next.eventChannelId, next.eventRoleId,
+        next.showBanner, next.showDescription, next.showButtons,
     ]);
     return next;
 }
@@ -91,11 +108,15 @@ async function listSubscribedGuilds(kind) {
     await ensureTables();
     const colCh = `${kind}_channel_id`;
     const colRole = `${kind}_role_id`;
-    const { rows } = await getPrimaryPool().query(`SELECT guild_id, ${colCh} AS channel_id, ${colRole} AS role_id FROM gd_notify_config WHERE ${colCh} IS NOT NULL`);
+    const { rows } = await getPrimaryPool().query(`SELECT guild_id, ${colCh} AS channel_id, ${colRole} AS role_id, show_banner, show_description, show_buttons
+     FROM gd_notify_config WHERE ${colCh} IS NOT NULL`);
     return rows.map((r) => ({
         guildId: String(r.guild_id),
         channelId: String(r.channel_id),
         roleId: r.role_id ? String(r.role_id) : null,
+        showBanner: r.show_banner !== false,
+        showDescription: Boolean(r.show_description),
+        showButtons: r.show_buttons !== false,
     }));
 }
 async function getLastState(kind) {
