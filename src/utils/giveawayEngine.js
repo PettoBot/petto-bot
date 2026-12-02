@@ -6,9 +6,8 @@ const { formatDuration } = require('./duration');
 const { buildEntryCard, buildEnterRow, buildClaimRow, sendGiveawayResponse } = require('./giveawayCard');
 const { EMOJI } = require('./emojis');
 const logger = require('./logger');
-const { sendGiveawayLog } = require('./giveawayLogs');
-const giveawayBlacklistDb = require('../db/giveawayBlacklist');
 const { t, tn, currentLanguage, guildLanguage, runWithLanguage } = require('../i18n');
+const nx = require('../engines/nx');
 
 // The default messages (used when the server wrote none) are the catalog texts `giveaways.default.*`, in the server's language;
 // their {gw.*} and {user} variables are filled by the template engine.
@@ -47,7 +46,6 @@ function computeLevelBonus(levelRow, levels) {
 
 /** Why a member cannot enter a giveaway of a preset (a text for them), or null when they can. */
 async function entryProblem(guildId, preset, userId, lang = currentLanguage()) {
-  if (await giveawayBlacklistDb.isGiveawayBlacklisted(guildId, userId)) return t(lang, 'giveaways.entry.blacklisted');
   if (!preset?.minLevel && !preset?.minVoiceLevel) return null;
   const row = (await levelUsersDb.getUsers(guildId, [userId])).get(userId);
   const text = Number(row?.level ?? 0);
@@ -88,20 +86,9 @@ function buildPresetText(presetRoles, lang = currentLanguage()) {
   return lines.join('\n');
 }
 
+/** Fair weighted draw without replacement — powered by Motor Nexus 3 (NX3 — Rust WebAssembly). */
 function weightedDraw(pool, count) {
-  const items = pool.map((i) => ({ ...i }));
-  const winners = [];
-  while (items.length && winners.length < count) {
-    const total = items.reduce((s, i) => s + i.weight, 0);
-    let r = Math.random() * total;
-    let idx = 0;
-    for (; idx < items.length - 1; idx++) {
-      r -= items[idx].weight;
-      if (r <= 0) break;
-    }
-    winners.push(items.splice(idx, 1)[0].userId);
-  }
-  return winners;
+  return nx.weightedDraw(pool, count);
 }
 
 /** Builds the weighted entry pool for a giveaway, fetching members only if a preset is attached (flat weight-1 otherwise). */
@@ -273,13 +260,7 @@ async function startGiveaway({ guild, channel, hostId, prize, winnersCount, ends
   const presetRoles = presetId ? await loadPreset(presetId) : [];
   const message = await inServerLanguage(guild.id, (lang) => postGiveawayMessage(channel, giveaway, 0, buildPresetText(presetRoles, lang), lang));
   await giveawaysDb.setMessageId(giveaway.id, message.id);
-  const created = { ...giveaway, message_id: message.id };
-  const logData = { prize, winners: winnersCount, hostId, channelId: channel.id, messageId: message.id };
-  await Promise.all([
-    sendGiveawayLog(guild.client, guild.id, 'created', logData),
-    sendGiveawayLog(guild.client, guild.id, 'started', logData),
-  ]);
-  return created;
+  return { ...giveaway, message_id: message.id };
 }
 
 async function editEndedMessage(channel, giveaway, winnerIds, presetText = '', entriesCount = 0, lang = currentLanguage()) {
@@ -380,7 +361,6 @@ async function endGiveaway(client, giveaway) {
         await sendGiveawayResponse({ target: channel, guildId: giveaway.guild_id, messageText: config.no_entries_message, embedTemplateName: config.no_entries_embed_template, ctx, fallback: t(lang, 'giveaways.default.noEntries') });
         await editEndedMessage(channel, giveaway, [], presetText, entries.length, lang);
       }
-      await sendGiveawayLog(client, giveaway.guild_id, 'ended', { prize: giveaway.prize, winners: giveaway.winners_count, entries: 0, channelId: giveaway.channel_id, messageId: giveaway.message_id });
       return;
     }
 
@@ -394,7 +374,6 @@ async function endGiveaway(client, giveaway) {
       }
       await editEndedMessage(channel, giveaway, winnerIds, presetText, entries.length, lang);
     }
-    await sendGiveawayLog(client, giveaway.guild_id, 'ended', { prize: giveaway.prize, winners: winnerIds.length, winnerIds, entries: entries.length, channelId: giveaway.channel_id, messageId: giveaway.message_id });
   });
 }
 
@@ -478,7 +457,6 @@ async function rerollGiveaway(client, giveaway, winnersCount, lang = currentLang
       await announceWinner(channel, config, giveaway, presetText, winnerId, claimTimeMs, serverLang).catch((err) => logger.error(`Failed to announce reroll winner ${winnerId}:`, err));
     }
   });
-  await sendGiveawayLog(client, giveaway.guild_id, 'rerolled', { prize: giveaway.prize, winners: winnerIds.length, winnerIds, entries: entries.length, channelId: giveaway.channel_id, messageId: giveaway.message_id });
   return winnerIds;
 }
 

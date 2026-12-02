@@ -6,10 +6,10 @@
 // message is cleaned or left out: an empty text, a picture whose link ended up empty, a button without a label or link.
 const { MessageFlags } = require('discord.js');
 const { resolve } = require('./embedVariables');
-const { encodeActions, STYLES: ACTION_STYLES } = require('./embedActions');
+const { encodeActions, SELECT_PREFIX, STYLES: ACTION_STYLES } = require('./embedActions');
 
-const LIMITS = { components: 40, text: 4000, buttonLabel: 80, url: 512, galleryItems: 10, rowButtons: 5, sectionTexts: 3, description: 1024 };
-const TYPES = { ROW: 1, BUTTON: 2, SECTION: 9, TEXT: 10, THUMBNAIL: 11, GALLERY: 12, SEPARATOR: 14, CONTAINER: 17 };
+const LIMITS = { components: 40, text: 4000, buttonLabel: 80, url: 512, galleryItems: 10, rowButtons: 5, sectionTexts: 3, description: 1024, selectOptions: 25, selectLabel: 100, selectDescription: 100, selectPlaceholder: 150 };
+const TYPES = { ROW: 1, BUTTON: 2, SELECT: 3, SECTION: 9, TEXT: 10, THUMBNAIL: 11, GALLERY: 12, SEPARATOR: 14, CONTAINER: 17 };
 const BUTTON_LINK = 5;
 
 const isV2 = (data) => Boolean(data && typeof data === 'object' && !Array.isArray(data) && data.v2 && Array.isArray(data.v2.components));
@@ -130,9 +130,43 @@ function makeBuilder(ctx) {
     return { type: TYPES.BUTTON, style: BUTTON_LINK, ...(label ? { label } : {}), url, ...(emoji ? { emoji } : {}), ...(raw.disabled ? { disabled: true } : {}) };
   };
 
+  let selectMenus = 0;
+  const selectMenu = async (raw) => {
+    if (!raw || raw.type !== TYPES.SELECT || !room(2)) return null;
+    const guild = ctx?.channel?.isDMBased?.() ? null : ctx?.guild;
+    const options = [];
+    for (const opt of (Array.isArray(raw.options) ? raw.options : []).slice(0, LIMITS.selectOptions)) {
+      const label = (await text(opt?.label)).replace(/\*\*/g, '').trim().slice(0, LIMITS.selectLabel);
+      if (!label) continue;
+      const value = encodeActions(opt?.actions, guild, options.length);
+      if (!value) continue;
+      const description = opt?.description ? (await text(opt.description)).slice(0, LIMITS.selectDescription) : '';
+      const emoji = emojiOf(opt?.emoji);
+      options.push({ label, value, ...(description ? { description } : {}), ...(emoji ? { emoji } : {}) });
+    }
+    if (!options.length) return null;
+    const placeholder = raw.placeholder ? (await text(raw.placeholder)).slice(0, LIMITS.selectPlaceholder) : '';
+    const customId = `${SELECT_PREFIX}${selectMenus.toString(36)}`;
+    selectMenus += 1;
+    take(2);
+    return {
+      type: TYPES.ROW,
+      components: [{
+        type: TYPES.SELECT,
+        custom_id: customId,
+        options,
+        ...(placeholder ? { placeholder } : {}),
+        ...(raw.disabled ? { disabled: true } : {}),
+      }],
+    };
+  };
+
   const row = async (raw) => {
+    const list = Array.isArray(raw.components) ? raw.components : [];
+    const firstSelect = list.find((item) => item?.type === TYPES.SELECT);
+    if (firstSelect) return selectMenu(firstSelect);
     const buttons = [];
-    for (const item of (Array.isArray(raw.components) ? raw.components : []).slice(0, LIMITS.rowButtons)) {
+    for (const item of list.slice(0, LIMITS.rowButtons)) {
       if (item?.type !== TYPES.BUTTON || !room(buttons.length + 2)) continue;
       const built = await button(item);
       if (built) buttons.push(built);

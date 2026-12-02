@@ -5,16 +5,20 @@ exports.execute = execute;
 // The server economy: every balance and transaction belongs to the current Discord server.
 const discord_js_1 = require("discord.js");
 const economy = require('../../db/serverEconomy');
+const ne = require('../../engines/ne');
 const { t, languageOf, formatNumber } = require('../../i18n');
 const say = (content) => ({ content, flags: discord_js_1.MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 function msg(lang, key, vars = {}) { return t(lang, `economy.${key}`, vars); }
 function messageFor(settings, lang, key, vars = {}, fallbackKey = key) {
-    const template = settings.messages[key];
-    if (!template)
+    const raw = settings.messages[key];
+    if (!raw)
         return msg(lang, fallbackKey, vars);
-    return Object.entries(vars).reduce((value, [name, replacement]) => value.replaceAll(`{${name}}`, String(replacement)), template).slice(0, 1800);
+    const variants = raw.split('||').map((s) => s.trim()).filter(Boolean);
+    const template = variants.length > 1 ? variants[ne.pickIndex(variants.length)] : (variants[0] ?? raw);
+    const enriched = { symbol: settings.currency.symbol, currency: settings.currency.name, ...vars };
+    return Object.entries(enriched).reduce((value, [name, replacement]) => value.replaceAll(`{${name}}`, String(replacement)), template).slice(0, 1800);
 }
-const money = (lang, value) => formatNumber(lang, Math.max(0, Math.floor(value)));
+const money = (lang, value) => ne.formatCurrency(Math.max(0, Math.floor(value)), lang);
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 exports.registerSlash = true;
 exports.guildScoped = true;
