@@ -14,6 +14,7 @@ exports.fetchAREDLRank = fetchAREDLRank;
 exports.fetchThumbUrl = fetchThumbUrl;
 exports.buildDiffIconUrl = buildDiffIconUrl;
 exports.renderIcon = renderIcon;
+exports.renderThumbIconBuffer = renderThumbIconBuffer;
 exports.renderIconKitBuffer = renderIconKitBuffer;
 exports.renderDetailedStatsBuffer = renderDetailedStatsBuffer;
 // i18n-ignore-file: Geometry Petto 1 (GP1) engine — loads gp_core.wasm and handles GD APIs & UHD icon rendering.
@@ -209,23 +210,30 @@ async function fetchBuf(url, timeoutMs = 6500) {
     }
 }
 async function boomlingsPost(endpoint, params, timeoutMs = 8000) {
-    try {
-        const res = await fetch(`${BOOMLINGS_BASE}/${endpoint}`, {
-            method: 'POST',
-            headers: { 'User-Agent': '', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString(),
-            signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!res.ok)
-            return null;
-        const text = (await res.text()).trim();
-        if (!text || text === '-1' || text === '-2')
-            return null;
-        return text;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const res = await fetch(`${BOOMLINGS_BASE}/${endpoint}`, {
+                method: 'POST',
+                headers: { 'User-Agent': '', 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString(),
+                signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (!res.ok) {
+                if (attempt === 1)
+                    console.warn(`[GP1] Boomlings ${endpoint} HTTP ${res.status}`);
+                continue;
+            }
+            const text = (await res.text()).trim();
+            if (!text || text === '-1' || text === '-2')
+                return null;
+            return text;
+        }
+        catch (err) {
+            if (attempt === 1)
+                console.warn(`[GP1] Boomlings ${endpoint} error:`, err?.message || err);
+        }
     }
-    catch {
-        return null;
-    }
+    return null;
 }
 function parseKv(raw, sep = ':') {
     const parts = raw.split(sep);
@@ -289,13 +297,13 @@ function parseBoomlingsProfile(kv) {
         commentHistory: PRIVACY_LABELS[cmtState] || 'all',
         moderator: parseInt(kv['49'] ?? '0', 10) || 0,
         classicDemonsCompleted: {
-            easy: d55[0] || 0, medium: d55[1] || 0, hard: d55[2] || 0, insane: d55[3] || 0, extreme: d55[4] || 0,
+            easy: d55[0] || 0, medium: d55[1] || 0, hard: d55[2] || 0, insane: d55[3] || 0, extreme: d55[4] || 0, weekly: d55[10] || 0,
         },
         platformerDemonsCompleted: {
             easy: d55[5] || 0, medium: d55[6] || 0, hard: d55[7] || 0, insane: d55[8] || 0, extreme: d55[9] || 0,
         },
         classicLevelsCompleted: {
-            auto: c56[0] || 0, easy: c56[1] || 0, normal: c56[2] || 0, hard: c56[3] || 0, harder: c56[4] || 0, insane: c56[5] || 0,
+            auto: c56[0] || 0, easy: c56[1] || 0, normal: c56[2] || 0, hard: c56[3] || 0, harder: c56[4] || 0, insane: c56[5] || 0, daily: c56[6] || 0,
         },
         platformerLevelsCompleted: {
             auto: p57[0] || 0, easy: p57[1] || 0, normal: p57[2] || 0, hard: p57[3] || 0, harder: p57[4] || 0, insane: p57[5] || 0,
@@ -538,6 +546,15 @@ async function renderIcon(form, iconNum, col1, col2, showGlow = false, colG = nu
     const out = createCanvas(bounds.w, bounds.h);
     out.getContext('2d').drawImage(c, bounds.x, bounds.y, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
     return out;
+}
+/** Renders the player's featured cube icon PNG for the profile thumbnail accessory. */
+async function renderThumbIconBuffer(profile) {
+    const col1 = Number(profile.col1 ?? 0);
+    const col2 = Number(profile.col2 ?? 3);
+    const colG = profile.colG != null ? Number(profile.colG) : col2;
+    const showGlow = Boolean(profile.glow);
+    const iconCanvas = await renderIcon('cube', Number(profile.icon ?? 1), col1, col2, showGlow, colG).catch(() => null);
+    return iconCanvas ? iconCanvas.toBuffer('image/png') : null;
 }
 /** Renders a full horizontal UHD 9-Icon Kit PNG strip for a Boomlings profile. */
 async function renderIconKitBuffer(profile) {
