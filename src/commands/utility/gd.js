@@ -153,9 +153,8 @@ async function execute(interaction) {
             await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${username}\`.` });
             return;
         }
-        const [thumbBuf, iconBuf, statsBuf] = await Promise.all([
-            gp.renderThumbIconBuffer(profile).catch(() => null),
-            gp.renderIconKitBuffer(profile).catch(() => null),
+        const [{ thumb: thumbBuf, kit: iconBuf }, statsBuf] = await Promise.all([
+            gp.renderProfileIcons(profile).catch(() => ({ thumb: null, kit: null })),
             detailed ? gp.renderDetailedStatsBuffer(profile).catch(() => null) : Promise.resolve(null),
         ]);
         const files = [];

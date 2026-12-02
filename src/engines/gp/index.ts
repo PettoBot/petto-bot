@@ -562,6 +562,32 @@ export function buildDiffIconUrl(level: Record<string, any>): string {
 
 // ─── UHD Icon Kit Renderer (gdicon.oat.zone + GP1 Rust WASM Tight Crop) ──────
 
+const iconCache = new Map<string, Buffer>();
+const ICON_CACHE_MAX = 250;
+
+async function fetchIconBufWithRetry(url: string): Promise<Buffer | null> {
+  const cached = iconCache.get(url);
+  if (cached) return cached;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { headers: ASSET_HEADERS, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 64) {
+          if (iconCache.size >= ICON_CACHE_MAX) {
+            const firstKey = iconCache.keys().next().value;
+            if (firstKey) iconCache.delete(firstKey);
+          }
+          iconCache.set(url, buf);
+          return buf;
+        }
+      }
+    } catch {}
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+  }
+  return null;
+}
+
 /** Fetches a single UHD GD icon form and applies GP1 Rust WASM tight alpha cropping. */
 export async function renderIcon(
   form: string,
@@ -573,7 +599,7 @@ export async function renderIcon(
 ): Promise<any> {
   const glowParam = showGlow ? `&glow=1${colG != null ? `&color3=${colG}` : ''}` : '';
   const url = `https://gdicon.oat.zone/icon.png?type=${encodeURIComponent(form)}&value=${Math.max(1, iconNum || 1)}&color1=${col1}&color2=${col2}${glowParam}`;
-  const buf = await fetchBuf(url, 8000);
+  const buf = await fetchIconBufWithRetry(url);
   if (!buf) return null;
   const img = await loadImage(buf);
   const c = createCanvas(img.width, img.height);
@@ -597,34 +623,55 @@ export async function renderThumbIconBuffer(profile: Record<string, any>): Promi
   return iconCanvas ? iconCanvas.toBuffer('image/png') : null;
 }
 
-/** Renders a full horizontal UHD 9-Icon Kit PNG strip for a Boomlings profile. */
-export async function renderIconKitBuffer(profile: Record<string, any>): Promise<Buffer | null> {
+/** Renders both the cube thumbnail and full 9-Icon Kit PNG strip with concurrency=2 to avoid gdicon 502s. */
+export async function renderProfileIcons(profile: Record<string, any>): Promise<{ thumb: Buffer | null; kit: Buffer | null }> {
   const col1 = Number(profile.col1 ?? 0);
   const col2 = Number(profile.col2 ?? 3);
   const colG = profile.colG != null ? Number(profile.colG) : col2;
   const showGlow = Boolean(profile.glow);
-  const rendered = await Promise.all(
-    ICON_FORMS.map((form) =>
-      renderIcon(form, Number(profile[PROFILE_ICON_FIELD[form]] ?? 1), col1, col2, showGlow, colG).catch(() => null),
-    ),
-  );
-  const valid = rendered.filter(Boolean);
-  if (!valid.length) return null;
 
-  const pad = 14;
-  const gap = 14;
-  const cellH = 92;
-  const totalW = pad * 2 + valid.reduce((sum, img) => sum + Math.round((img.width / Math.max(1, img.height)) * cellH), 0) + gap * (valid.length - 1);
-  const totalH = cellH + pad * 2;
-  const strip = createCanvas(Math.max(100, totalW), totalH);
+  const rendered: Array<any> = new Array(ICON_FORMS.length).fill(null);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < ICON_FORMS.length) {
+      const idx = cursor++;
+      const form = ICON_FORMS[idx];
+      rendered[idx] = await renderIcon(form, Number(profile[PROFILE_ICON_FIELD[form]] ?? 1), col1, col2, showGlow, colG).catch(() => null);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+
+  const thumb = rendered[0] ? rendered[0].toBuffer('image/png') : null;
+  const valid = rendered.filter(Boolean);
+  if (!valid.length) return { thumb, kit: null };
+
+  const cellW = 112;
+  const cellH = 112;
+  const padX = 18;
+  const padY = 14;
+  const gap = 10;
+  const maxDraw = 92;
+  const totalW = padX * 2 + valid.length * cellW + (valid.length - 1) * gap;
+  const totalH = cellH + padY * 2;
+  const strip = createCanvas(totalW, totalH);
   const sctx = strip.getContext('2d');
-  let x = pad;
-  for (const img of valid) {
-    const w = Math.round((img.width / Math.max(1, img.height)) * cellH);
-    sctx.drawImage(img, x, pad, w, cellH);
-    x += w + gap;
+
+  for (let i = 0; i < valid.length; i++) {
+    const img = valid[i];
+    const scale = Math.min(maxDraw / Math.max(1, img.width), maxDraw / Math.max(1, img.height));
+    const dw = Math.round(img.width * scale);
+    const dh = Math.round(img.height * scale);
+    const cx = padX + i * (cellW + gap) + Math.round((cellW - dw) / 2);
+    const cy = padY + Math.round((cellH - dh) / 2);
+    sctx.drawImage(img, cx, cy, dw, dh);
   }
-  return strip.toBuffer('image/png');
+  return { thumb, kit: strip.toBuffer('image/png') };
+}
+
+/** Renders a full horizontal UHD 9-Icon Kit PNG strip for a Boomlings profile. */
+export async function renderIconKitBuffer(profile: Record<string, any>): Promise<Buffer | null> {
+  const { kit } = await renderProfileIcons(profile);
+  return kit;
 }
 
 // ─── Detailed Stats Image (1900×840 Rateon-style with GD Bitmap Fonts) ───────
