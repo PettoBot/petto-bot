@@ -9,6 +9,8 @@ exports.compareHardest = compareHardest;
 exports.fetchGDProfile = fetchGDProfile;
 exports.searchGDLevels = searchGDLevels;
 exports.fetchDWE = fetchDWE;
+exports.fetchAccountComments = fetchAccountComments;
+exports.fetchLevelComments = fetchLevelComments;
 exports.fetchGDLeaderboard = fetchGDLeaderboard;
 exports.fetchAREDLRank = fetchAREDLRank;
 exports.fetchThumbUrl = fetchThumbUrl;
@@ -468,10 +470,13 @@ async function searchGDLevels(query, opts = {}) {
         return [];
     return parseBoomlingsLevelList(raw).slice(0, count);
 }
-async function fetchDWE(kind) {
+async function fetchDWE(kind, index = 0) {
+    const safeIdx = Math.max(0, Math.trunc(index) || 0);
+    const page = Math.floor(safeIdx / 10);
+    const slot = safeIdx % 10;
     const listType = kind === 'daily' ? '21' : kind === 'weekly' ? '22' : '23';
     const [raw, dailyMeta] = await Promise.all([
-        boomlingsPost('getGJLevels21.php', { type: listType, page: '0' }),
+        boomlingsPost('getGJLevels21.php', { type: listType, page: String(page) }),
         kind === 'event'
             ? Promise.resolve(null)
             : boomlingsPost('getGJDailyLevel.php', { type: kind === 'daily' ? '0' : '1' }),
@@ -479,22 +484,61 @@ async function fetchDWE(kind) {
     if (!raw)
         return null;
     const levels = parseBoomlingsLevelList(raw);
-    const level = levels[0];
+    const level = levels[slot];
     if (!level)
         return null;
     let dweNumber = null;
     if (dailyMeta) {
         const rawNum = parseInt(dailyMeta.split('|')[0] || '0', 10) || 0;
-        if (rawNum > 0)
-            dweNumber = kind === 'weekly' && rawNum > 100000 ? rawNum - 100000 : rawNum;
+        if (rawNum > 0) {
+            const latest = kind === 'weekly' && rawNum > 100000 ? rawNum - 100000 : rawNum;
+            dweNumber = Math.max(1, latest - safeIdx);
+        }
     }
     else if (kind === 'event') {
         const totalPart = raw.split('#')[3] || '';
         const totalNum = parseInt(totalPart.split(':')[0] || '0', 10) || 0;
         if (totalNum > 0)
-            dweNumber = totalNum;
+            dweNumber = Math.max(1, totalNum - safeIdx);
     }
-    return { ...level, dweNumber, dweKind: kind };
+    return { ...level, dweNumber, dweKind: kind, dweIndex: safeIdx };
+}
+async function fetchAccountComments(accountId, page = 0) {
+    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+    if (!raw)
+        return [];
+    const list = raw.split('#')[0].split('|').filter(Boolean);
+    return list.slice(0, 8).map((entry) => {
+        const kv = parseKv(entry, '~');
+        return {
+            text: decodeB64Url(kv['2'] || '').trim() || '(empty)',
+            likes: parseInt(kv['4'] ?? '0', 10) || 0,
+            age: kv['9'] || '',
+        };
+    });
+}
+async function fetchLevelComments(levelId, page = 0, mode = 1) {
+    const raw = await boomlingsPost('getGJComments21.php', {
+        levelID: String(levelId),
+        page: String(Math.max(0, page)),
+        mode: String(mode),
+        count: '8',
+    });
+    if (!raw)
+        return [];
+    const list = raw.split('#')[0].split('|').filter(Boolean);
+    return list.slice(0, 8).map((entry) => {
+        const [cmtPart = '', userPart = ''] = entry.split(':');
+        const ckv = parseKv(cmtPart, '~');
+        const ukv = parseKv(userPart, '~');
+        return {
+            author: ukv['1'] || 'Player',
+            text: decodeB64Url(ckv['2'] || '').trim() || '(empty)',
+            likes: parseInt(ckv['4'] ?? '0', 10) || 0,
+            percent: parseInt(ckv['10'] ?? '0', 10) || 0,
+            age: ckv['9'] || '',
+        };
+    });
 }
 async function fetchGDLeaderboard(accountId, stat = 'stars') {
     const type = stat === 'cp' ? 'creators' : 'top';

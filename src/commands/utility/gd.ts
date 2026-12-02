@@ -1,14 +1,22 @@
 // i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
 import { AttachmentBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
-import type { ChatInputCommandInteraction } from 'discord.js';
+import type { ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 const gp = require('../../engines/gp') as typeof import('../../engines/gp');
 const { formatNumber, languageOf } = require('../../i18n') as {
   languageOf(interaction: unknown): Promise<string>;
   formatNumber(lang: string, n: number): string;
 };
 
+export const GD_BTN_PREFIX = 'gd_btn:';
 const em = gp.gdEmoji;
+
+function btnEmoji(key: string): { name: string; id?: string } | undefined {
+  const raw = em(key);
+  const m = raw.match(/^<a?:([^:]+):(\d+)>$/);
+  if (m) return { name: m[1], id: m[2] };
+  return raw ? { name: raw } : undefined;
+}
 
 function matchesRating(level: Record<string, any>, rating: string | null): boolean {
   if (!rating) return true;
@@ -23,7 +31,14 @@ function matchesRating(level: Record<string, any>, rating: string | null): boole
 function buildLevelCard(
   level: Record<string, any>,
   lang: string,
-  extra: { thumbUrl?: string; aredlRank?: number | null; badgeTitle?: string; detailed?: boolean } = {},
+  extra: {
+    thumbUrl?: string;
+    aredlRank?: number | null;
+    badgeTitle?: string;
+    detailed?: boolean;
+    dweKind?: 'daily' | 'weekly' | 'event';
+    dweIndex?: number;
+  } = {},
 ) {
   const diffUrl = gp.buildDiffIconUrl(level);
   const tier = level.mythic ? '🔮 **Mythic** · ' : level.legendary ? '💫 **Legendary** · ' : level.epic ? '✨ **Epic** · ' : level.featured ? `${em('star')} **Featured** · ` : '';
@@ -99,8 +114,52 @@ function buildLevelCard(
     inner.push({ type: 12, items: [{ media: { url: extra.thumbUrl }, description: null, spoiler: false }] });
   }
 
+  const buttons: any[] = [];
+  if (extra.dweKind) {
+    const idx = Math.max(0, extra.dweIndex ?? 0);
+    const kindLabel = extra.dweKind === 'daily' ? 'Daily' : extra.dweKind === 'weekly' ? 'Weekly' : 'Event';
+    const num = Number(level.dweNumber ?? 0);
+    const prevLabel = num > 1 ? `${kindLabel} #${num - 1}` : `Prev ${kindLabel}`;
+    const nextLabel = num > 0 ? `${kindLabel} #${num + 1}` : `Next ${kindLabel}`;
+    buttons.push({
+      type: 2, style: 2,
+      custom_id: `${GD_BTN_PREFIX}dwe:${extra.dweKind}:${idx + 1}`,
+      label: `◀ ${prevLabel}`,
+      disabled: num === 1,
+    });
+  }
+  if (level.author && level.author !== '-') {
+    buttons.push({
+      type: 2, style: 2,
+      custom_id: `${GD_BTN_PREFIX}prof:${String(level.author).slice(0, 40)}`,
+      label: 'Profile',
+      emoji: btnEmoji('player'),
+    });
+  }
+  buttons.push({
+    type: 2, style: 2,
+    custom_id: `${GD_BTN_PREFIX}lcmt:${level.id}:${String(level.name || '').slice(0, 32)}`,
+    label: 'Comments',
+    emoji: btnEmoji('comments'),
+  });
+  if (extra.dweKind) {
+    const idx = Math.max(0, extra.dweIndex ?? 0);
+    const kindLabel = extra.dweKind === 'daily' ? 'Daily' : extra.dweKind === 'weekly' ? 'Weekly' : 'Event';
+    const num = Number(level.dweNumber ?? 0);
+    const nextLabel = num > 0 ? `${kindLabel} #${num + 1}` : `Next ${kindLabel}`;
+    buttons.push({
+      type: 2, style: 2,
+      custom_id: `${GD_BTN_PREFIX}dwe:${extra.dweKind}:${Math.max(0, idx - 1)}`,
+      label: `${nextLabel} ▶`,
+      disabled: idx === 0,
+    });
+  }
+
   return {
-    components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+    components: [
+      { type: 17, accent_color: null, spoiler: false, components: inner },
+      ...(buttons.length ? [{ type: 1, components: buttons }] : []),
+    ],
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as const },
   };
@@ -260,8 +319,37 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       inner.push({ type: 12, items: [{ media: { url: 'attachment://icons.png' }, description: null, spoiler: false }] });
     }
 
+    const profileButtons: any[] = [];
+    if (profile.playerID) {
+      profileButtons.push({
+        type: 2, style: 2,
+        custom_id: `${GD_BTN_PREFIX}levels:${profile.playerID}:${String(profile.username).slice(0, 32)}`,
+        label: 'Levels',
+        emoji: btnEmoji('star'),
+      });
+    }
+    if (profile.accountID) {
+      profileButtons.push({
+        type: 2, style: 2,
+        custom_id: `${GD_BTN_PREFIX}acmt:${profile.accountID}:${String(profile.username).slice(0, 32)}`,
+        label: 'Comments',
+        emoji: btnEmoji('comments'),
+      });
+      if (!statsBuf) {
+        profileButtons.push({
+          type: 2, style: 2,
+          custom_id: `${GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 32)}`,
+          label: 'Detailed Stats',
+          emoji: btnEmoji('demon'),
+        });
+      }
+    }
+
     await interaction.editReply({
-      components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+      components: [
+        { type: 17, accent_color: null, spoiler: false, components: inner },
+        ...(profileButtons.length ? [{ type: 1, components: profileButtons }] : []),
+      ],
       files,
       flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
@@ -408,6 +496,184 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         ? `${em('weekly')} Weekly${numTag}`
         : `${em('event')} Event${numTag}`;
     const thumbUrl = await gp.fetchThumbUrl(level.id);
-    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed }));
+    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
+  }
+}
+
+export async function handleGdButton(interaction: ButtonInteraction): Promise<void> {
+  const raw = interaction.customId.slice(GD_BTN_PREFIX.length);
+  const [action, arg1 = '', arg2 = ''] = raw.split(':');
+  const lang = await languageOf(interaction);
+
+  if (action === 'dwe') {
+    const kind = (arg1 === 'weekly' || arg1 === 'event' ? arg1 : 'daily') as 'daily' | 'weekly' | 'event';
+    const index = Math.max(0, parseInt(arg2, 10) || 0);
+    await interaction.deferUpdate();
+    const level = await gp.fetchDWE(kind, index);
+    if (!level) return;
+    const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
+    const badgeTitle = kind === 'daily'
+      ? `${em('daily')} Daily${numTag}`
+      : kind === 'weekly'
+        ? `${em('weekly')} Weekly${numTag}`
+        : `${em('event')} Event${numTag}`;
+    const thumbUrl = await gp.fetchThumbUrl(level.id);
+    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  if (action === 'levels') {
+    const levels = await gp.searchGDLevels(arg2 || arg1, { playerId: arg1, count: 5 });
+    if (!levels.length) {
+      await interaction.editReply({ content: `No se encontraron niveles creados por **${arg2 || arg1}**.` });
+      return;
+    }
+    const fmt = (n: unknown) => Number(n || 0).toLocaleString('en-US');
+    const inner: any[] = [
+      { type: 10, content: `Niveles de **${arg2 || arg1}**` },
+      { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const lv of levels) {
+      const diffUrl = gp.buildDiffIconUrl(lv);
+      const starStr = Number(lv.stars ?? 0) > 0 ? ` · ${em('star')} **${lv.stars}**` : '';
+      const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
+      const content = [
+        `### **__${lv.name}__** by ${lv.author || arg2 || '?'}`,
+        `${em('info')} ID: ${lv.id}${starStr} · ${lv.difficulty || 'NA'}`,
+        `${em('download')} \`${fmt(lv.downloads)}\`  ${Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like')} \`${fmt(lv.likes)}\`  ${em('clock')} ${lv.length || '?'}`,
+        song,
+      ].filter(Boolean).join('\n');
+      inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
+      inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    await interaction.editReply({
+      components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  if (action === 'acmt') {
+    const comments = await gp.fetchAccountComments(arg1, 0);
+    if (!comments.length) {
+      await interaction.editReply({ content: `No hay comentarios públicos en el perfil de **${arg2 || arg1}**.` });
+      return;
+    }
+    const lines = comments.map((c) => {
+      const likeEm = c.likes < 0 ? em('dislike') : em('like');
+      return `> ${c.text.slice(0, 220)}\n-# ${likeEm} ${c.likes}${c.age ? ` · ${c.age} ago` : ''}`;
+    });
+    await interaction.editReply({
+      components: [{
+        type: 17,
+        accent_color: null,
+        spoiler: false,
+        components: [
+          { type: 10, content: `### ${em('comments')} Profile Comments — ${arg2 || arg1}` },
+          { type: 14, divider: true, spacing: 1 },
+          { type: 10, content: lines.join('\n\n') },
+        ],
+      }],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  if (action === 'lcmt') {
+    const comments = await gp.fetchLevelComments(arg1, 0, 1);
+    if (!comments.length) {
+      await interaction.editReply({ content: `No se encontraron comentarios para **${arg2 || arg1}**.` });
+      return;
+    }
+    const lines = comments.map((c) => {
+      const likeEm = c.likes < 0 ? em('dislike') : em('like');
+      const pct = c.percent > 0 ? ` (${c.percent}%)` : '';
+      return `**${c.author}**${pct}\n> ${c.text.slice(0, 200)}\n-# ${likeEm} ${c.likes}${c.age ? ` · ${c.age} ago` : ''}`;
+    });
+    await interaction.editReply({
+      components: [{
+        type: 17,
+        accent_color: null,
+        spoiler: false,
+        components: [
+          { type: 10, content: `### ${em('comments')} Top Comments — ${arg2 || arg1}` },
+          { type: 14, divider: true, spacing: 1 },
+          { type: 10, content: lines.join('\n\n') },
+        ],
+      }],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  if (action === 'stats') {
+    const profile = await gp.fetchGDProfile(arg1);
+    if (!profile) {
+      await interaction.editReply({ content: 'No se pudieron cargar las estadísticas detalladas.' });
+      return;
+    }
+    const statsBuf = await gp.renderDetailedStatsBuffer(profile).catch(() => null);
+    if (!statsBuf) {
+      await interaction.editReply({ content: 'No se pudo generar la imagen de estadísticas.' });
+      return;
+    }
+    await interaction.editReply({
+      components: [{
+        type: 17,
+        accent_color: null,
+        spoiler: false,
+        components: [
+          { type: 10, content: `### ${em('demon')} ${profile.username}'s Detailed Stats` },
+          { type: 14, divider: true, spacing: 1 },
+          { type: 12, items: [{ media: { url: 'attachment://detailed.png' }, description: null, spoiler: false }] },
+        ],
+      }],
+      files: [new AttachmentBuilder(statsBuf, { name: 'detailed.png' })],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  if (action === 'prof') {
+    const profile = await gp.fetchGDProfile(arg1);
+    if (!profile) {
+      await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${arg1}\`.` });
+      return;
+    }
+    const { thumb: thumbBuf, kit: iconBuf } = await gp.renderProfileIcons(profile).catch(() => ({ thumb: null, kit: null }));
+    const files: AttachmentBuilder[] = [];
+    if (thumbBuf) files.push(new AttachmentBuilder(thumbBuf, { name: 'thumb.png' }));
+    if (iconBuf) files.push(new AttachmentBuilder(iconBuf, { name: 'icons.png' }));
+    const rank = Number(profile.rank ?? 0);
+    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
+    const header = `### ${profile.username}'s Profile\n\n${[
+      statPair('star', profile.stars, 'moon', profile.moons),
+      statPair('coin', profile.coins, 'usercoin', profile.userCoins),
+      statPair('diamond', profile.diamonds, 'demon', profile.demons),
+      `${em('cp')} \`${padStat(profile.cp)}\`  ${gp.rankEmoji(rank)} \`${rankVal.padStart(7)}\``,
+    ].join('\n')}`;
+    const inner: any[] = [
+      thumbBuf
+        ? { type: 9, accessory: { type: 11, media: { url: 'attachment://thumb.png' }, description: null, spoiler: false }, components: [{ type: 10, content: header }] }
+        : { type: 10, content: header },
+      { type: 14, divider: true, spacing: 2 },
+      { type: 10, content: `${em('info')} **Account ID:** ${profile.accountID ?? '?'}\n${em('player')} **Player ID:** ${profile.playerID ?? '?'}` },
+    ];
+    if (iconBuf) {
+      inner.push({ type: 14, divider: true, spacing: 2 });
+      inner.push({ type: 12, items: [{ media: { url: 'attachment://icons.png' }, description: null, spoiler: false }] });
+    }
+    await interaction.editReply({
+      components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+      files,
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
   }
 }
