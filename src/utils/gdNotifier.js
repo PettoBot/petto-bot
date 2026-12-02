@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.sendTestNotification = sendTestNotification;
 exports.startGdNotifier = startGdNotifier;
 exports.stopGdNotifier = stopGdNotifier;
 // i18n-ignore-file: Background poller for Geometry Dash notifications (Rated, Daily, Weekly, Event) powered by Motor GP1.
@@ -163,6 +164,49 @@ async function pollOnce(client) {
     finally {
         running = false;
     }
+}
+async function sendTestNotification(client, guildId, kind, fallbackChannelId) {
+    const cfg = await gdNotifyDb.getNotifyConfig(guildId);
+    const channelMap = {
+        rated: { ch: cfg.ratedChannelId, role: cfg.ratedRoleId },
+        daily: { ch: cfg.dailyChannelId, role: cfg.dailyRoleId },
+        weekly: { ch: cfg.weeklyChannelId, role: cfg.weeklyRoleId },
+        event: { ch: cfg.eventChannelId, role: cfg.eventRoleId },
+    };
+    const targetChannelId = channelMap[kind].ch || fallbackChannelId || null;
+    if (!targetChannelId)
+        return { ok: false, reason: 'No hay canal configurado para este tipo de alerta.' };
+    const level = kind === 'rated'
+        ? (await gp.fetchLatestRated(1).catch(() => []))[0] ?? null
+        : await gp.fetchDWE(kind, 0).catch(() => null);
+    if (!level)
+        return { ok: false, reason: 'No se pudo obtener el nivel más reciente desde Boomlings.' };
+    let bannerBuf = null;
+    if (cfg.showBanner) {
+        const thumbUrl = await gp.fetchThumbUrl(level.id).catch(() => null);
+        if (thumbUrl && !thumbUrl.endsWith('noThumb.png')) {
+            bannerBuf = await gp.renderLevelBannerBuffer(level, thumbUrl).catch(() => null);
+        }
+    }
+    const ch = client.channels?.cache?.get(targetChannelId) ?? await client.channels?.fetch?.(targetChannelId).catch(() => null);
+    if (!ch || typeof ch.send !== 'function')
+        return { ok: false, reason: 'No tengo acceso para escribir en ese canal.' };
+    const payload = buildNotificationPayload(kind, level, bannerBuf, {
+        showBanner: cfg.showBanner,
+        showDescription: cfg.showDescription,
+        showButtons: cfg.showButtons,
+    });
+    const comps = [...payload.components];
+    const roleId = channelMap[kind].role;
+    if (roleId)
+        comps.unshift({ type: 10, content: `<@&${roleId}>` });
+    await ch.send({
+        components: comps,
+        files: payload.files,
+        flags: payload.flags,
+        allowedMentions: roleId ? { roles: [roleId] } : { parse: [] },
+    });
+    return { ok: true, channelId: targetChannelId, levelName: String(level.name || level.id) };
 }
 function startGdNotifier(client) {
     if (timer)

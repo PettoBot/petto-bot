@@ -614,4 +614,5 @@ module.exports = {
   'cmd.utility.gd.notify.opt.channel.desc': 'Canal onde os alertas serão publicados',
   'cmd.utility.gd.notify.opt.role.desc': 'Cargo opcional para mencionar em cada alerta',
   'cmd.utility.gd.notify.opt.disable.desc': 'Desativa este tipo de alerta',
+  'cmd.utility.gd.notify.opt.test.desc': 'Envia um alerta de teste agora mesmo com o nível mais recente',
 };

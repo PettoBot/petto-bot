@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const gp = require('../../engines/gp');
 const gdLinks = require('../../db/gdLinks');
 const gdNotify = require('../../db/gdNotify');
+const gdNotifier = require('../../utils/gdNotifier');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
 exports.GD_SEL_PREFIX = 'gd_sel:';
@@ -647,7 +648,8 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .addChannelTypes(discord_js_1.ChannelType.GuildText, discord_js_1.ChannelType.GuildAnnouncement)
     .setRequired(false))
     .addRoleOption((opt) => opt.setName('role').setDescription('Optional role to mention on each alert').setRequired(false))
-    .addBooleanOption((opt) => opt.setName('disable').setDescription('Disable this alert type').setRequired(false)));
+    .addBooleanOption((opt) => opt.setName('disable').setDescription('Disable this alert type').setRequired(false))
+    .addBooleanOption((opt) => opt.setName('test').setDescription('Send a test alert right now with the latest level').setRequired(false)));
 async function execute(interaction) {
     const sub = interaction.options.getSubcommand();
     if (sub === 'link') {
@@ -719,8 +721,23 @@ async function execute(interaction) {
             return;
         }
         const disable = interaction.options.getBoolean('disable') ?? false;
+        const isTest = interaction.options.getBoolean('test') ?? false;
         const channel = interaction.options.getChannel('channel');
         const role = interaction.options.getRole('role');
+        if (isTest) {
+            if (kind !== 'rated' && kind !== 'daily' && kind !== 'weekly' && kind !== 'event') {
+                await interaction.editReply({ content: 'Elige `rated`, `daily`, `weekly` o `event` para enviar una prueba.' });
+                return;
+            }
+            const res = await gdNotifier.sendTestNotification(interaction.client, interaction.guildId, kind, channel?.id ?? interaction.channelId);
+            await interaction.editReply({
+                content: res.ok
+                    ? `✅ Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
+                    : `❌ ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
+                allowedMentions: { parse: [] },
+            });
+            return;
+        }
         const keyMap = {
             rated: { ch: 'ratedChannelId', role: 'ratedRoleId', label: 'Rated Levels' },
             daily: { ch: 'dailyChannelId', role: 'dailyRoleId', label: 'Daily Level' },
