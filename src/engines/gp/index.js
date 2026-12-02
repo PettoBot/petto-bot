@@ -208,10 +208,10 @@ async function relayBoomlingsViaWorker(endpoint, bodyStr) {
         const hub = linkRuntime?.getHub?.();
         const secret = String(config?.dbBridgeSecret || '').trim();
         if (!hub || !secret)
-            return { ok: false, text: null };
+            return { ok: false, text: null, err: !hub ? 'no-link-hub' : 'no-bridge-secret' };
         const connected = hub.workersConnected?.() || [];
         if (!connected.length)
-            return { ok: false, text: null };
+            return { ok: false, text: null, err: 'no-workers-connected' };
         let lastErr = '';
         for (const w of connected) {
             try {
@@ -301,7 +301,9 @@ async function boomlingsPost(endpoint, params, timeoutMs = 8000, noCache = false
     };
     // If direct Boomlings recently returned 403 on this instance (e.g. Discloud primary IP),
     // prefer relaying through a connected worker shard immediately before retrying direct.
+    let triedRelay = false;
     if (directBlockedUntil > now) {
+        triedRelay = true;
         const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
         if (relayed.ok)
             return saveAndReturn(relayed.text || '');
@@ -337,7 +339,7 @@ async function boomlingsPost(endpoint, params, timeoutMs = 8000, noCache = false
         }
     }
     // Final automatic fallback: relay through any connected worker shard over the WebSocket link
-    if (directBlockedUntil <= now) {
+    if (!triedRelay) {
         const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
         if (relayed.ok)
             return saveAndReturn(relayed.text || '');
