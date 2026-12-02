@@ -72,9 +72,11 @@ async function runAsk(interaction) {
   }
   if (result.status !== 'ok') return tell(interaction, refusal(lang, result), { deferred: !fromPrefix });
 
+  const userName = interaction.member?.displayName ?? interaction.user?.globalName ?? interaction.user?.username ?? '';
+  const avatarUrl = interaction.client?.user?.displayAvatarURL?.({ size: 256, extension: 'png' }) ?? null;
   let sent;
   try {
-    sent = await interaction.editReply({ content: askAi.composeAnswer(result.text, { lang, remaining: result.remaining }), allowedMentions: NO_PINGS });
+    sent = await interaction.editReply(askAi.buildAnswerPayload(result.text, { lang, remaining: result.remaining, userName, avatarUrl }));
   } catch (error) {
     await result.refund(); // nobody got the answer: the question is not counted
     throw error;
