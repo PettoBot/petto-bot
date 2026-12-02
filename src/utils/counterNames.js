@@ -1,6 +1,7 @@
 // How a live counter turns into a channel name, and when the channel is worth renaming.
 // Kept free of Discord and database imports so scripts/check-counters.js can run it on its own.
 const { t, currentLanguage } = require('../i18n');
+const nx = require('../engines/nx');
 
 // What a counter can count. The first twelve are the original ones (their saved rows keep working); `{option}` in an old
 // name shows them in the server's language. A 10-digit unix timestamp is a countdown.
@@ -99,47 +100,22 @@ function defaultTemplate(option, lang = currentLanguage()) {
   return t(lang, `counters.default.${OPTIONS.includes(option) ? option : 'members'}`);
 }
 
-const SEPARATORS = { en: { group: ',', decimal: '.' }, es: { group: '.', decimal: ',' }, 'pt-BR': { group: '.', decimal: ',' } };
-
 /**
  * A number the way the counter asks for it: `plain` 1234, `grouped` 1,234 (1.234 in Spanish and Portuguese), `compact` 1.2k.
  * Text values (a clock, a countdown) are returned as they are.
+ * Powered by Motor Nexus 3 (NX3 — Rust WebAssembly).
  */
 function formatCount(value, format = 'plain', lang = currentLanguage()) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return String(value ?? '');
-  const n = Math.trunc(value);
-  const marks = SEPARATORS[lang] ?? SEPARATORS.en;
-  const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, marks.group);
-  const sign = n < 0 ? '-' : '';
-  const abs = Math.abs(n);
-  if (format === 'grouped') return sign + group(String(abs));
-  if (format === 'compact' && abs >= 1000) {
-    const units = [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']];
-    for (const [size, unit] of units) {
-      if (abs < size) continue;
-      const scaled = abs / size;
-      // One decimal below 100 (1.2k, 12.5k), none above (125k); never rounded up past what the count really is.
-      const digits = scaled < 100 ? Math.floor(scaled * 10) / 10 : Math.floor(scaled);
-      const text = String(digits).replace('.', marks.decimal);
-      return `${sign}${text}${unit}`;
-    }
-  }
-  return sign + String(abs);
+  return nx.formatCount(value, format, lang);
 }
-
-const NICE_STEPS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
 
 /**
  * The next goal of a goal counter. A goal set by the server is used until it is reached; then (or without one) the next round
  * number a quarter of the way up: 87 → 90, 450 → 500, 1,234 → 1,250.
+ * Powered by Motor Nexus 3 (NX3 — Rust WebAssembly).
  */
 function nextGoal(count, setGoal = null) {
-  const n = Math.max(0, Math.trunc(Number(count) || 0));
-  const fixed = Math.trunc(Number(setGoal) || 0);
-  if (fixed > n) return fixed;
-  let step = NICE_STEPS[0];
-  for (const candidate of NICE_STEPS) if (candidate <= n / 4) step = candidate;
-  return (Math.floor(n / step) + 1) * step;
+  return nx.nextGoal(count, setGoal);
 }
 
 /** A clock or a date for a time zone. The clock goes down to a step of five minutes so it changes when a rename is allowed. */

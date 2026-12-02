@@ -1,15 +1,30 @@
 const database = require('./database');
 
 function normalizeName(name) {
-  return String(name ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const raw = String(name ?? '').trim();
+  if (/^card:/i.test(raw)) {
+    const cardName = raw.slice(5).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    return cardName ? `card:${cardName}` : '';
+  }
+  return raw.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
 }
 
 async function getTemplate(guildId, name) {
+  const normalized = normalizeName(name);
+  if (!normalized) return null;
+  if (normalized.startsWith('card:')) {
+    const cardName = normalized.slice(5);
+    return {
+      guild_id: guildId,
+      name: normalized,
+      data: { content: '', embeds: [], buttons: [], card: { name: cardName, placement: 'attachment' } },
+    };
+  }
   const { data, error } = await database
     .from('embed_templates')
     .select('*')
     .eq('guild_id', guildId)
-    .eq('name', normalizeName(name))
+    .eq('name', normalized)
     .maybeSingle();
 
   if (error) throw error;

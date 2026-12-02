@@ -5,6 +5,7 @@ exports.startCodeScheduleJob = startCodeScheduleJob;
 // Runs the commands that Petto Code scheduled with scheduleUniqueCC (db/commandData `schedule`): every few seconds the ones that are due are taken and run.
 // They are kept in the database, so a restart does not lose them; one that was due while the bot was off runs when it is back.
 const commandData = require('../db/commandData');
+const { isTransientBridgeError } = require('../db/sqlBridge');
 const logger = require('../utils/logger');
 const { exclusiveTask } = require('../utils/concurrency');
 const POLL_MS = 10_000;
@@ -16,7 +17,14 @@ function startCodeScheduleJob(client, options = {}) {
             await runScheduled(client, entry).catch((error) => logger.error(`A scheduled command (${entry.name}) crashed in guild ${entry.guildId}:`, error));
         }
     });
-    const tick = () => { run().catch((error) => logger.error('The job of the scheduled commands failed:', error)); };
+    const tick = () => {
+        run().catch((error) => {
+            if (isTransientBridgeError(error))
+                logger.warn(`Scheduled commands job skipped (transient bridge error): ${error?.message ?? error}`);
+            else
+                logger.error('The job of the scheduled commands failed:', error);
+        });
+    };
     const first = setTimeout(tick, 15_000);
     const timer = setInterval(tick, options.pollMs ?? POLL_MS);
     first.unref?.();

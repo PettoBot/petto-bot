@@ -55,5 +55,18 @@ const client = {
   assert.equal(byId['u-gone'].target.id, 'u-gone', 'an account Discord no longer knows still gets a log, with the ID');
   assert.equal(byId['u-gone'].target.username, undefined);
   assert.ok(logged.every((entry) => entry.source === 'expiry' && entry.moderator.id === 'bot'));
+  // A missing permission puts only that case on a growing retry delay; it is never marked inactive prematurely.
+  pending.splice(0, pending.length, { guild_id: 'g1', case_number: 20, user_id: 'blocked', type: 'tempmute' }, { guild_id: 'g1', case_number: 21, user_id: 'other', type: 'tempmute' });
+  let attempts = 0; let allowed = false; const oldNow = Date.now; let now = 1_000_000;
+  Date.now = () => now;
+  guild.members.fetch = async (id) => ({ timeout: async () => { if (id === 'blocked') { attempts++; if (!allowed) throw Object.assign(new Error('Missing Permissions'), { code: 50013 }); } } });
+  const oldLogged = logged.length;
+  await processExpiredSanctions(client);
+  assert.equal(attempts, 1); assert.equal(logged.length, oldLogged + 1, 'other cases continue');
+  await processExpiredSanctions(client); assert.equal(attempts, 1, 'blocked case is not retried on the next poll');
+  now += 10 * 60_000; await processExpiredSanctions(client); assert.equal(attempts, 2, 'the case is retried after its delay');
+  now += 10 * 60_000; await processExpiredSanctions(client); assert.equal(attempts, 2, 'the retry delay grows');
+  allowed = true; now += 10 * 60_000; await processExpiredSanctions(client); assert.equal(attempts, 3, 'the case succeeds once permission returns');
+  Date.now = oldNow;
   console.log('Expiry log checks passed (name and avatar of the unmuted and unbanned user, the ID alone when Discord has no such account).');
 })().catch((err) => { console.error(err); process.exit(1); });

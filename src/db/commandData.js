@@ -233,26 +233,32 @@ const schedule = {
    */
   async claimDue(limit = 20) {
     const pool = await db();
-    const client = await pool.connect();
-    try {
-      await client.query('begin');
-      // Only the servers of this instance's shards (when the servers are split between instances): the other instance runs the others.
-      const values = [limit];
-      const owned = require('./postgres').ownedShardsSql('guild_id', values);
-      const { rows } = await client.query(`select * from custom_command_schedule where run_at <= now()${owned} order by run_at limit $1 for update skip locked`, values);
-      for (const row of rows) {
-        const next = nextRepeat(row);
-        if (next) await client.query('update custom_command_schedule set run_at = to_timestamp($4 / 1000.0) where guild_id = $1 and name = $2 and id = $3', [row.guild_id, row.name, row.id, next]);
-        else await client.query('delete from custom_command_schedule where guild_id = $1 and name = $2 and id = $3', [row.guild_id, row.name, row.id]);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const client = await pool.connect();
+      let mutated = false;
+      try {
+        await client.query('begin');
+        // Only the servers of this instance's shards (when the servers are split between instances): the other instance runs the others.
+        const values = [limit];
+        const owned = require('./postgres').ownedShardsSql('guild_id', values);
+        const { rows } = await client.query(`select * from custom_command_schedule where run_at <= now()${owned} order by run_at limit $1 for update skip locked`, values);
+        for (const row of rows) {
+          mutated = true;
+          const next = nextRepeat(row);
+          if (next) await client.query('update custom_command_schedule set run_at = to_timestamp($4 / 1000.0) where guild_id = $1 and name = $2 and id = $3', [row.guild_id, row.name, row.id, next]);
+          else await client.query('delete from custom_command_schedule where guild_id = $1 and name = $2 and id = $3', [row.guild_id, row.name, row.id]);
+        }
+        await client.query('commit');
+        return rows.map(scheduleFrom);
+      } catch (error) {
+        await client.query('rollback').catch(() => {});
+        if (!mutated && attempt === 0 && /session expired/i.test(String(error?.message ?? ''))) continue;
+        throw error;
+      } finally {
+        client.release();
       }
-      await client.query('commit');
-      return rows.map(scheduleFrom);
-    } catch (error) {
-      await client.query('rollback').catch(() => {});
-      throw error;
-    } finally {
-      client.release();
     }
+    return [];
   },
 };
 

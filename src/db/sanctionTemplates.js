@@ -32,7 +32,10 @@ async function setTemplates(guildId, type, slots) {
   const current = (await listTemplates(guildId, { force: true })).get(type) ?? {};
   const next = { dm: current.dm ?? null, reply: current.reply ?? null, log: current.log ?? null };
   for (const slot of Object.keys(SLOTS)) {
-    if (slots[slot] !== undefined) next[slot] = slots[slot] ? String(slots[slot]).slice(0, 40) : null;
+    if (slots[slot] !== undefined) {
+      const raw = slots[slot] ? String(slots[slot]) : '';
+      next[slot] = raw ? raw.slice(0, raw.startsWith('text:') ? 1600 : 40) : null;
+    }
   }
   if (!next.dm && !next.reply && !next.log) {
     await getPrimaryPool().query('delete from sanction_templates where guild_id = $1 and type = $2', [String(guildId), type]);

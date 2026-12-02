@@ -5,6 +5,7 @@ const { EMOJI, TYPE_EMOJI } = require('./emojis');
 const { buildSanctionDM } = require('./sanctionMessage');
 const { buildCaseCard } = require('./caseCard');
 const { templatePayload } = require('./templatedMessage');
+const { resolve: resolveVars } = require('./embedVariables');
 const { sendAs } = require('./senderIdentity');
 const senderIdentities = require('../db/senderIdentities');
 const { templateFor } = require('../db/sanctionTemplates');
@@ -14,6 +15,8 @@ const logger = require('./logger');
 const { t, currentLanguage, guildLanguage, languageOf } = require('../i18n');
 const { displayReason } = require('./caseFormat');
 const { withOrigin } = require('./dmOrigin');
+const { getAg1ModExtras } = require('../db/ag1ModExtras');
+const ANON_MOD = { id: '0', username: 'Staff', displayName: 'Staff', tag: 'Staff', toString: () => 'Staff' };
 
 // What `{case.action}` says for each sanction and `{case.source}` for who applied it, in the server's language.
 const ACTION_TYPES = ['ban', 'hardban', 'tempban', 'softban', 'unban', 'kick', 'mute', 'tempmute', 'unmute', 'warn', 'jail', 'unjail'];
@@ -72,8 +75,21 @@ function sanctionContext({ type, guild, user, member = null, moderator, reason, 
   };
 }
 
+/** Resolves either a plain-text custom sanction message (`text:...`) or a saved Embed template by name. */
+async function resolveSlotPayload(guildId, rawValue, ctx) {
+  if (!rawValue) return null;
+  if (rawValue.startsWith('text:')) {
+    const body = rawValue.slice(5).trim();
+    if (!body) return null;
+    const resolved = (await resolveVars(body, ctx)).trim();
+    if (!resolved) return null;
+    return { content: resolved.slice(0, 2000), allowedMentions: { parse: [] } };
+  }
+  return templatePayload(guildId, rawValue, ctx);
+}
+
 /**
- * What the sanctioned member is sent: the server's DM template when it has one, the usual text otherwise. Meant to go
+ * What the sanctioned member is sent: the server's DM template or plain-text message when it has one, the usual text otherwise. Meant to go
  * straight into `.send(...)`, which takes either. Petto's own text is in the server's language.
  */
 async function composeSanctionDM({ type, guild, client, reason, duration, user = null, member = null, moderator = null, source = 'moderator', caseNumber = null }) {
@@ -86,9 +102,11 @@ async function composeSanctionDM({ type, guild, client, reason, duration, user =
   try {
     const name = await templateFor(guild.id, type, 'dm');
     if (!name) return fallback();
+    const extras = await getAg1ModExtras(guild.id).catch(() => null);
+    const visibleMod = extras?.hideModInDm ? ANON_MOD : (moderator ?? client.user);
     const target = user ?? member?.user ?? null;
-    const ctx = sanctionContext({ type, guild, user: target, member, moderator: moderator ?? client.user, reason, durationText: duration, source, caseNumber, appealUrl, lang });
-    return (await templatePayload(guild.id, name, ctx)) ?? fallback();
+    const ctx = sanctionContext({ type, guild, user: target, member, moderator: visibleMod, reason, durationText: duration, source, caseNumber, appealUrl, lang });
+    return (await resolveSlotPayload(guild.id, name, ctx)) ?? fallback();
   } catch (error) {
     logger.warn({ guildId: guild?.id, action: 'sanction-dm' }, `The sanction DM template failed: ${error.message}`);
     return fallback();
@@ -121,15 +139,17 @@ async function sanctionDM(options) {
  */
 async function sanctionReply(interaction, { type, modCase, target, moderator, reason, duration }) {
   const lang = await languageOf(interaction);
-  const card = () => buildCaseCard({ caseNumber: modCase.case_number, type, target, moderator, reason, duration, lang });
+  const extras = interaction.guild ? await getAg1ModExtras(interaction.guild.id).catch(() => null) : null;
+  const visibleMod = extras?.hideModInReply ? ANON_MOD : moderator;
+  const card = () => buildCaseCard({ caseNumber: modCase.case_number, type, target, moderator: visibleMod, reason, duration, lang });
   const showCard = () => interaction.editReply({ components: [card()], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   let payload = null;
   try {
     const name = await templateFor(interaction.guild.id, type, 'reply');
     if (name) {
       const member = interaction.guild.members.cache.get(target.id) ?? null;
-      const ctx = sanctionContext({ type, guild: interaction.guild, user: target, member, moderator, reason, durationText: duration, expiresAt: modCase.expires_at, caseNumber: modCase.case_number, channel: interaction.channel, appealUrl: await appealUrlOf(interaction.guild.id, type), lang });
-      payload = await templatePayload(interaction.guild.id, name, ctx);
+      const ctx = sanctionContext({ type, guild: interaction.guild, user: target, member, moderator: visibleMod, reason, durationText: duration, expiresAt: modCase.expires_at, caseNumber: modCase.case_number, channel: interaction.channel, appealUrl: await appealUrlOf(interaction.guild.id, type), lang });
+      payload = await resolveSlotPayload(interaction.guild.id, name, ctx);
     }
   } catch (error) {
     logger.warn({ guildId: interaction.guild?.id, action: 'sanction-reply' }, `The sanction reply template failed: ${error.message}`);
@@ -160,6 +180,10 @@ async function sanctionLogEmbed({ modCase, guild, target, moderator, reason, dur
     if (!name) return null;
     const member = guild.members.cache.get(target.id) ?? null;
     const ctx = sanctionContext({ type: modCase.type, guild, user: target, member, moderator, reason, durationText: duration, expiresAt: modCase.expires_at, caseNumber: modCase.case_number, source, appealUrl: await appealUrlOf(guild.id, modCase.type), lang });
+    if (name.startsWith('text:')) {
+      const resolved = (await resolveVars(name.slice(5).trim(), ctx)).trim();
+      return resolved ? { description: resolved.slice(0, 4000) } : null;
+    }
     const payload = await templatePayload(guild.id, name, ctx);
     const embed = payload?.embeds?.[0];
     if (!embed) return null;

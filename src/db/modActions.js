@@ -1,4 +1,5 @@
 const database = require('./database');
+const { resolvePredefinedReason } = require('./ag1ModExtras');
 
 /**
  * Creates a numbered moderation case (ban/kick/mute/unmute/unban/tempban/tempmute/warn).
@@ -6,12 +7,15 @@ const database = require('./database');
  * schema.sql) so concurrent actions in the same guild never collide.
  */
 async function createCase({ guildId, userId, moderatorId, type, reason = null, expiresAt = null, source = 'moderator' }) {
+  const expandedReason = reason && source === 'moderator'
+    ? await resolvePredefinedReason(guildId, reason).catch(() => reason)
+    : reason;
   const { data, error } = await database.rpc('create_mod_case', {
     p_guild_id: guildId,
     p_user_id: userId,
     p_moderator_id: moderatorId,
     p_type: type,
-    p_reason: reason,
+    p_reason: expandedReason,
     p_expires_at: expiresAt,
     p_source: source,
   });

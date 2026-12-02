@@ -18,7 +18,8 @@ const TEMPLATES = {
     group: 'links',
     options: [{ key: 'nonClickable', type: 'boolean', default: false }],
     build: (o) => {
-      const patterns = [{ source: '(?:h\\W{0,2}t\\W{0,2}t\\W{0,2}p\\W{0,2}s?\\W{0,2}:\\W{0,2}/\\W{0,2}/|www\\W{0,2}\\.)\\S*', flags: 'i' }];
+      // Use ASCII [^a-z0-9] instead of \W so Discord's Rust regex engine does not exceed AUTO_MODERATION_REGEX_COMPILED_TOO_BIG.
+      const patterns = [{ source: '(?:h[^a-z0-9]{0,2}t[^a-z0-9]{0,2}t[^a-z0-9]{0,2}p[^a-z0-9]{0,2}s?[^a-z0-9]{0,2}:[^a-z0-9]{0,2}/[^a-z0-9]{0,2}/|www[^a-z0-9]{0,2}\\.)\\S*', flags: 'i' }];
       if (o.nonClickable) patterns.push({ source: '\\b[a-z0-9-]{2,63}(?:\\.[a-z0-9-]{2,63})*\\.(?:com|net|org|io|gg|xyz|me|co|app|dev|ly|tv|info|biz|ru|cn|uk|de|fr|es|br|ar|mx|link|site|online|shop|store|club|top)\\b\\S*', flags: 'i' });
       return patterns;
     },
@@ -27,7 +28,7 @@ const TEMPLATES = {
     group: 'links',
     options: [{ key: 'thirdParty', type: 'boolean', default: false }],
     build: (o) => {
-      const patterns = [{ source: '(?:discord(?:app)?\\W{0,2}(?:gg|com\\W{0,2}/\\W{0,2}invite)|discord\\.com/servers)\\W{0,2}/?\\W{0,2}[\\w-]+', flags: 'i' }];
+      const patterns = [{ source: '(?:discord(?:app)?[^a-z0-9]{0,2}(?:gg|com[^a-z0-9]{0,2}/[^a-z0-9]{0,2}invite)|discord\\.com/servers)[^a-z0-9]{0,2}/?[^a-z0-9]{0,2}[a-z0-9_-]+', flags: 'i' }];
       if (o.thirdParty) patterns.push({ source: '\\b(?:dsc\\.gg|invite\\.gg|discord\\.me|discord\\.io|discord\\.link|discord\\.st|top\\.gg/servers|disboard\\.org/server)/\\S+', flags: 'i' });
       return patterns;
     },
@@ -50,7 +51,7 @@ const TEMPLATES = {
   scam: {
     group: 'safety',
     options: [],
-    build: () => [{ source: '(?:free|claim|get|gift)\\W{0,10}(?:discord\\W{0,3})?nitro|steam\\W{0,3}(?:gift|giveaway)|free\\W{0,3}robux|crypto\\W{0,3}airdrop|(?:wallet|seed)\\W{0,3}(?:connect|phrase)', flags: 'i' }],
+    build: () => [{ source: '(?:free|claim|get|gift)[^a-z0-9]{0,10}(?:discord[^a-z0-9]{0,3})?nitro|steam[^a-z0-9]{0,3}(?:gift|giveaway)|free[^a-z0-9]{0,3}robux|crypto[^a-z0-9]{0,3}airdrop|(?:wallet|seed)[^a-z0-9]{0,3}(?:connect|phrase)', flags: 'i' }],
   },
   ip_addresses: {
     group: 'safety',
@@ -85,7 +86,7 @@ const TEMPLATES = {
   caps: {
     group: 'text',
     options: [{ key: 'words', type: 'number', min: 3, max: 20, default: 6 }],
-    build: (o) => [{ source: `(?:\\b[A-Z]{2,}\\b\\W*){${num(o.words, 3, 20, 6)},}`, flags: '' }],
+    build: (o) => [{ source: `(?:\\b[A-Z]{2,}\\b[^A-Za-z0-9]*){${num(o.words, 3, 20, 6)},}`, flags: '' }],
   },
   repeated_characters: {
     group: 'text',
@@ -108,7 +109,7 @@ const TEMPLATES = {
   fake_pings: {
     group: 'safety',
     options: [],
-    build: () => [{ source: '@\\W{0,2}(?:every\\W{0,2}one|here)\\b', flags: 'i' }],
+    build: () => [{ source: '@[^a-z0-9]{0,2}(?:every[^a-z0-9]{0,2}one|here)\\b', flags: 'i' }],
   },
 };
 

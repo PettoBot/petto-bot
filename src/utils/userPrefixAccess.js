@@ -14,8 +14,7 @@ async function supportGuildId(client) {
   return joinLog?.guildId ?? null;
 }
 
-async function inTeam(userId) {
-  if (String(config.ownerId) === userId || (config.developerIds ?? []).includes(userId)) return true;
+async function inTeamDirectory(userId) {
   try {
     const { getPrimaryPool } = require('../db/postgres');
     const { rowCount } = await getPrimaryPool().query('select 1 from site_team where user_id = $1 limit 1', [userId]);
@@ -23,6 +22,10 @@ async function inTeam(userId) {
   } catch {
     return false;
   }
+}
+
+async function inTeam(userId) {
+  return String(config.ownerId) === userId || (config.developerIds ?? []).includes(userId) || inTeamDirectory(userId);
 }
 
 async function hasPremium(userId) {
@@ -60,4 +63,4 @@ function forget(userId) {
   answers.delete(String(userId));
 }
 
-module.exports = { userPrefixReasons, activeUserPrefix, forget };
+module.exports = { userPrefixReasons, activeUserPrefix, forget, inTeam, inTeamDirectory };

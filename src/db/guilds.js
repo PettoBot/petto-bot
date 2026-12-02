@@ -45,11 +45,26 @@ async function insertNewGuild(guildId, defaults = {}, guild = null) {
   }
 
   // Another part of Petto made the row at the same moment: that one stays.
-  const { data: existing } = await database.from('guilds').select('*').eq('guild_id', guildId).maybeSingle();
+  const isDuplicate = error?.code === '23505';
+  const fetchExisting = async () => {
+    const { data: row } = await database.from('guilds').select('*').eq('guild_id', guildId).maybeSingle();
+    return row ?? null;
+  };
+  let existing = await fetchExisting();
+  if (!existing && isDuplicate) {
+    await new Promise((r) => setTimeout(r, 60));
+    existing = await fetchExisting();
+  }
   if (existing) return { row: existing, created: false };
-  if (!detection) throw error;
+  if (isDuplicate || !detection) throw error;
   const { data: plain, error: plainError } = await database.from('guilds').insert({ guild_id: guildId }).select('*').single();
-  if (plainError) throw plainError;
+  if (plainError) {
+    if (plainError.code === '23505') {
+      const raced = await fetchExisting();
+      if (raced) return { row: raced, created: false };
+    }
+    throw plainError;
+  }
   return { row: plain, created: true };
 }
 

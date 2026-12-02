@@ -66,12 +66,13 @@ const { commandKey } = require('../handlers/commandHandler');
 const { isHiddenEverywhere } = require('../utils/hiddenCommands');
 const { isPettoOperator } = require('../utils/autoModControl');
 const { DISPLAY_BUTTON_PREFIX } = require('../utils/embedV2');
-const { PREFIX: EMBED_BUTTON_PREFIX } = require('../utils/embedActions');
-const { handleButton: handleEmbedButton } = require('../interactions/embedButtons');
+const { PREFIX: EMBED_BUTTON_PREFIX, SELECT_PREFIX: EMBED_SELECT_PREFIX } = require('../utils/embedActions');
+const { handleButton: handleEmbedButton, handleSelect: handleEmbedSelect } = require('../interactions/embedButtons');
 const { PREFIX: DM_ORIGIN_PREFIX, MODAL_PREFIX: DM_REPORT_MODAL_PREFIX, TEAM_PREFIX: DM_TEAM_PREFIX } = require('../utils/dmOrigin');
 const { handleButton: handleDmOriginButton, handleModal: handleDmReportModal } = require('../interactions/dmOrigin');
 const { handleTeamButton: handleDmTeamButton, handleTeamModal: handleDmTeamModal } = require('../interactions/dmTeam');
 const { PREFIX: FEED_SENSE_PREFIX, handleButton: handleFeedSense } = require('../interactions/feedSense');
+const { HARDEST_PREFIX, handleHardestButton, handleHardestModal } = require('../commands/utility/hardest');
 const { t, formatDecimal, languageOf } = require('../i18n');
 
 const { reportInteractionError } = require('../utils/interactionErrors');
@@ -168,6 +169,14 @@ module.exports = {
     }
     if (interaction.isButton() && interaction.customId.startsWith(`${FEEDBACK_PREFIX}:`)) {
       await handleFeedbackButton(interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith(HARDEST_PREFIX)) {
+      try { await handleHardestButton(interaction); } catch (err) { reportInteractionError(interaction, 'Error handling a Hardest List button:', err); }
+      return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith(HARDEST_PREFIX)) {
+      try { await handleHardestModal(interaction); } catch (err) { reportInteractionError(interaction, 'Error handling a Hardest List modal:', err); }
       return;
     }
     if (interaction.isButton() && interaction.customId.startsWith(`${SUGGESTION_PREFIX}:`)) {
@@ -426,6 +435,11 @@ module.exports = {
       return;
     }
 
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith(EMBED_SELECT_PREFIX)) {
+      try { await handleEmbedSelect(interaction); } catch (err) { reportInteractionError(interaction, 'Error handling a select menu of an embed:', err); }
+      return;
+    }
+
     if (interaction.isStringSelectMenu() && interaction.customId === 'tk_open_select') {
       try {
         await handleTicketPanelSelect(interaction);
@@ -668,6 +682,17 @@ module.exports = {
     if (!slot.ok) {
       await interaction.reply({ content: t(lang, 'core.slash.busy'), flags: MessageFlags.Ephemeral }).catch(() => {});
       return;
+    }
+    if (interaction.guildId && interaction.user?.id && interaction.guild?.ownerId !== interaction.user.id) {
+      const { checkModCommandLimit, formatModLimitMessage } = require('../db/ag1ModExtras');
+      const limitCheck = await checkModCommandLimit(interaction.guildId, interaction.user.id, interaction.commandName).catch(() => ({ allowed: true }));
+      if (!limitCheck.allowed) {
+        const { peekGuildLanguage } = require('../i18n');
+        const msg = formatModLimitMessage(peekGuildLanguage(interaction.guildId), limitCheck.limit, limitCheck.windowSeconds);
+        if (interaction.deferred || interaction.replied) await interaction.editReply({ content: msg }).catch(() => {});
+        else await interaction.reply({ content: msg, flags: MessageFlags.Ephemeral }).catch(() => {});
+        return;
+      }
     }
     try {
       // A command registered with the options of one subcommand (`/ban`: `slashFlatten`) is given that subcommand, as the prefix and its code expect.

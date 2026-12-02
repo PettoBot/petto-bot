@@ -10,6 +10,7 @@ const { looksLikeScript } = require('../utils/embedScript');
 const { payloadFromCode } = require('../utils/embedCodeMessage');
 const logger = require('../utils/logger');
 const { isCommandMessage } = require('./messageCreateCommands');
+const nx = require('../engines/nx');
 
 /** Pulls role/user mentions typed into a resolved reply (e.g. "@staff") so they can be allow-listed. */
 function extractMentions(text) {
@@ -36,39 +37,17 @@ async function replacePreviousReply(ar, channel, sent) {
 }
 
 function matchDetails(ar, content) {
-  const lower = content.toLowerCase();
-  const trigger = ar.trigger.toLowerCase();
-
-  switch (ar.match_mode) {
-    case 'startsWith': {
-      if (!lower.startsWith(trigger)) return null;
-      return { args: content.slice(ar.trigger.length).trim(), matched: content.slice(0, ar.trigger.length) };
-    }
-    case 'endsWith': {
-      if (!lower.endsWith(trigger)) return null;
-      const index = content.length - ar.trigger.length;
-      return { args: content.slice(0, index).trim(), matched: content.slice(index) };
-    }
-    case 'exact':
-      return lower === trigger ? { args: '', matched: content } : null;
-    case 'regex':
-      try {
-        const match = new RegExp(ar.trigger, 'i').exec(content);
-        if (!match) return null;
-        const args = match[1] != null ? match[1].trim() : content.slice(match.index + match[0].length).trim();
-        return { args, matched: match[0] };
-      } catch {
-        return null;
-      }
-    default: {
-      const index = lower.indexOf(trigger);
-      if (index < 0) return null;
-      return {
-        args: content.slice(index + ar.trigger.length).trim(),
-        matched: content.slice(index, index + ar.trigger.length),
-      };
+  if (ar.match_mode === 'regex') {
+    try {
+      const match = new RegExp(ar.trigger, 'i').exec(content);
+      if (!match) return null;
+      const args = match[1] != null ? match[1].trim() : content.slice(match.index + match[0].length).trim();
+      return { args, matched: match[0] };
+    } catch {
+      return null;
     }
   }
+  return nx.matchTrigger(ar.match_mode, content, ar.trigger);
 }
 
 module.exports = {

@@ -1,5 +1,6 @@
 const { Events, MessageFlags, WebhookType } = require('discord.js');
 const { track, ruleEnabled } = require('../utils/antiNuke');
+const { isTransientBridgeError } = require('../db/sqlBridge');
 const logger = require('../utils/logger');
 const { t, currentLanguage } = require('../i18n');
 
@@ -53,7 +54,8 @@ module.exports = {
         inline: [{ kind: 'delete_message', channelId: message.channelId, id: message.id }],
       });
     } catch (err) {
-      logger.error('Anti-nuke message tracking failed:', err);
+      if (isTransientBridgeError(err)) logger.warn(`Anti-nuke message tracking skipped (transient bridge error): ${err?.message ?? err}`);
+      else logger.error('Anti-nuke message tracking failed:', err);
     }
   },
 };

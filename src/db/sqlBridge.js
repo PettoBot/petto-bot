@@ -5,6 +5,7 @@ exports.encode = encode;
 exports.decode = decode;
 exports.createBridgeServer = createBridgeServer;
 exports.cacheable = cacheable;
+exports.isTransientBridgeError = isTransientBridgeError;
 exports.createBridgePool = createBridgePool;
 // i18n-ignore-file: internal plumbing between two instances of the bot; its errors go to the operator's log and never to a member.
 // The SQL bridge: a second instance of the bot (a VPS, a Docker container) that cannot reach Petto's Discloud database by itself sends its SQL, signed, over HTTPS to the
@@ -272,12 +273,21 @@ exports.BridgeError = BridgeError;
 function cacheable(sql) {
     return /^\s*(with\b[\s\S]*?\bselect|select)\b/i.test(sql) && !/\b(for\s+(update|share|no\s+key)|nextval|random\s*\(|now\s*\(|clock_timestamp|statement_timestamp|current_timestamp|pg_advisory|txid_current|current_date|current_time|localtime|insert\b|update\b|delete\b)/i.test(sql);
 }
-function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeoutMs = 15_000, retries = 2, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), batchMs = 2, maxBatch = 16, cacheMs = 0 }) {
+function isTransientBridgeError(error) {
+    const msg = String(error?.message ?? error ?? '');
+    return /\bthe bridge answered (?:429|502|503|504)\b/i.test(msg)
+        || /\bsession expired\b/i.test(msg)
+        || /\b(?:aborted|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed)\b/i.test(msg);
+}
+const RETRY_DELAYS_MS = [300, 600, 1_200, 2_000, 3_000];
+const retryDelay = (attempt) => RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
+function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeoutMs = 15_000, retries = 5, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), batchMs = 2, maxBatch = 16, cacheMs = 0, staleMs = 5 * 60_000 }) {
     if (!(0, exports.validSecret)(secret))
         throw new Error(`PETTO_BRIDGE_SECRET needs at least ${exports.MIN_SECRET_LENGTH} characters.`);
     if (!/^https?:\/\//i.test(url))
         throw new Error('PETTO_DB_BRIDGE_URL must be an http(s) address.');
-    const stats = { requests: 0, queries: 0, batches: 0, batchedQueries: 0, cacheHits: 0, errors: 0, totalMs: 0, lastMs: 0, maxMs: 0 };
+    const stats = { requests: 0, queries: 0, batches: 0, batchedQueries: 0, cacheHits: 0, staleHits: 0, errors: 0, totalMs: 0, lastMs: 0, maxMs: 0 };
+    let bridgeDownUntil = 0;
     async function post(payload) {
         const body = JSON.stringify({ db, ...payload });
         const id = (0, node_crypto_1.randomBytes)(12).toString('hex'); // the same id on every try: if the answer got lost the server gives the one it already had instead of running twice
@@ -295,20 +305,24 @@ function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeou
                     const json = await response.json().catch(() => null);
                     if (response.status === 429 || response.status >= 502) {
                         lastError = new Error(`the bridge answered ${response.status}`);
-                        await wait(200 * (attempt + 1));
+                        if (attempt < retries)
+                            await wait(retryDelay(attempt));
                         continue;
                     }
                     if (!json)
                         throw new Error(`the bridge answered ${response.status} without a body`);
+                    bridgeDownUntil = 0;
                     return json;
                 }
                 catch (error) {
                     lastError = error;
                     if (attempt < retries)
-                        await wait(200 * (attempt + 1));
+                        await wait(retryDelay(attempt));
                 }
             }
             stats.errors += 1;
+            if (isTransientBridgeError(lastError))
+                bridgeDownUntil = now() + 3_000;
             throw lastError instanceof Error ? lastError : new Error(String(lastError));
         }
         finally {
@@ -374,11 +388,38 @@ function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeou
     }
     // ---- a few seconds of memory for plain SELECTs; any write of this instance (or an event from the primary) forgets everything ----
     const remembered = new Map();
+    const lastGood = new Map();
     const keyOf = (sql, params) => `${sql}\u0000${JSON.stringify(encode(params ?? []))}`;
     const copy = (result) => ({ ...result, rows: decode(encode(result.rows)) }); // whoever gets rows may change them
+    function saveLastGood(key, result) {
+        if (staleMs <= 0)
+            return;
+        lastGood.set(key, { at: now(), result: copy(result) });
+        if (lastGood.size > 1_000)
+            lastGood.delete(lastGood.keys().next().value);
+    }
+    function getStale(key) {
+        if (staleMs <= 0)
+            return null;
+        const entry = lastGood.get(key);
+        if (!entry)
+            return null;
+        if (now() - entry.at >= staleMs) {
+            lastGood.delete(key);
+            return null;
+        }
+        stats.staleHits += 1;
+        return copy(entry.result);
+    }
     async function run(sql, params) {
-        if (cacheMs > 0 && cacheable(sql)) {
-            const key = keyOf(sql, params);
+        const canCache = cacheable(sql);
+        const key = canCache && (cacheMs > 0 || staleMs > 0) ? keyOf(sql, params) : null;
+        if (key && bridgeDownUntil > now()) {
+            const stale = getStale(key);
+            if (stale)
+                return stale;
+        }
+        if (cacheMs > 0 && key) {
             const hit = remembered.get(key);
             if (hit && now() - hit.at < cacheMs) {
                 stats.cacheHits += 1;
@@ -390,10 +431,41 @@ function createBridgePool({ url, secret, db = 'primary', fetcher = fetch, timeou
                 remembered.delete(key); });
             if (remembered.size > 500)
                 remembered.delete(remembered.keys().next().value);
-            return copy(await result);
+            try {
+                const resolved = await result;
+                saveLastGood(key, resolved);
+                return copy(resolved);
+            }
+            catch (error) {
+                if (isTransientBridgeError(error)) {
+                    const stale = getStale(key);
+                    if (stale)
+                        return stale;
+                }
+                throw error;
+            }
         }
-        if (cacheMs > 0 && !/^\s*(select|with|show|explain)\b/i.test(sql))
-            remembered.clear(); // this instance wrote: what it remembered may be wrong now
+        if (key) {
+            try {
+                const resolved = await enqueue(sql, params);
+                saveLastGood(key, resolved);
+                return resolved;
+            }
+            catch (error) {
+                if (isTransientBridgeError(error)) {
+                    const stale = getStale(key);
+                    if (stale)
+                        return stale;
+                }
+                throw error;
+            }
+        }
+        if (!/^\s*(select|with|show|explain)\b/i.test(sql)) {
+            if (cacheMs > 0)
+                remembered.clear(); // this instance wrote: what it remembered may be wrong now
+            if (staleMs > 0)
+                lastGood.clear();
+        }
         return enqueue(sql, params);
     }
     const sqlOf = (text) => (typeof text === 'string' ? text : String(text?.text ?? ''));

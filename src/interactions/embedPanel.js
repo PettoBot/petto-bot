@@ -2,7 +2,7 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
 const { getTemplate, upsertTemplate } = require('../db/embedTemplates');
 const { MAX_NAME_LENGTH } = require('../utils/embedNameLimit');
-const { parseColor, buildRawPreview, hasContent } = require('../utils/embedBuilder');
+const { parseColor, buildRawPreview, hasContent, hasEmbedRenderableContent } = require('../utils/embedBuilder');
 const { EMOJI } = require('../utils/emojis');
 const { t, languageOf, currentLanguage } = require('../i18n');
 
@@ -56,6 +56,7 @@ async function renderPanel(doc, embedName, userId, previewRef = '/embed preview'
   if (hasContent(data)) {
     try {
       embed = buildRawPreview(data);
+      if (!hasEmbedRenderableContent(embed)) embed = placeholderEmbed(embedName, lang);
     } catch {
       embed = placeholderEmbed(embedName, lang);
     }

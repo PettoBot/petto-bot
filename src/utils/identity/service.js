@@ -144,7 +144,10 @@ async function evaluateMember(member, { source = null, rules = null, primary, pr
       });
     });
   } catch (error) {
-    logger.error({ guildId, userId: member.id, action: 'identity-evaluate' }, `Vanity evaluation failed: ${error.message}`);
+    const msg = String(error?.message ?? error);
+    const transient = /\b(502|503|504|bad gateway|timed?\s*out|econnreset|fetch failed)\b/i.test(msg);
+    if (transient) logger.warn({ guildId, userId: member.id, action: 'identity-evaluate' }, `Vanity evaluation skipped (transient bridge error): ${msg}`);
+    else logger.error({ guildId, userId: member.id, action: 'identity-evaluate' }, `Vanity evaluation failed: ${msg}`);
     return [];
   }
 }

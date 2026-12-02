@@ -18,7 +18,8 @@ const NICKNAME_MAX = 32;
 
 // The fonts and effects Discord has for a display name, with the ids it uses (the same list as the Customize page of the dashboard).
 const FONTS = [['gg sans', 11], ['Tempo', 12], ['Sakura', 3], ['Jellybean', 4], ['Modern', 6], ['Medieval', 7], ['8bit', 8], ['Vampyre', 10]];
-const EFFECTS = [['Solid', 1, 1], ['Gradient', 2, 2], ['Neon', 3, 1], ['Toon', 4, 1], ['Pop', 5, 1], ['Glow', 6, 1]];
+const EFFECTS = [['Solid', 1, 1], ['Gradient', 2, 2], ['Neon', 3, 1], ['Toon', 4, 1], ['Pop', 5, 1], ['Glow', 6, 1], ['Prism', 7, 5], ['Gummy', 8, 4]];
+const DEFAULT_EXTRA_COLORS = [0x8399ff, 0xff91c2, 0x6ee7b7, 0xfbbf24, 0xc084fc];
 const FIELDS = ['nickname', 'avatar', 'banner', 'description', 'namestyle'];
 const PREMIUM_FIELDS = new Set(['avatar', 'banner', 'description', 'namestyle']);
 
@@ -83,7 +84,10 @@ module.exports = {
       .addStringOption((o) => o.setName('effect').setDescription('How the name looks').setRequired(true).addChoices(...EFFECTS.map(([name, value]) => ({ name, value: String(value) }))))
       .addStringOption((o) => o.setName('color').setDescription('A color like #ff91c2').setRequired(true))
       .addStringOption((o) => o.setName('font').setDescription('The font of the name').setRequired(false).addChoices(...FONTS.map(([name, value]) => ({ name, value: String(value) }))))
-      .addStringOption((o) => o.setName('second-color').setDescription('The second color (only the Gradient effect uses it)').setRequired(false)))
+      .addStringOption((o) => o.setName('second-color').setDescription('Second color (Gradient, Gummy, Prism)').setRequired(false))
+      .addStringOption((o) => o.setName('third-color').setDescription('Third color (Gummy, Prism)').setRequired(false))
+      .addStringOption((o) => o.setName('fourth-color').setDescription('Fourth color (Gummy, Prism)').setRequired(false))
+      .addStringOption((o) => o.setName('fifth-color').setDescription('Fifth color (Prism)').setRequired(false)))
     .addSubcommand((s) => s.setName('reset').setDescription('Go back to the default look of Petto: one thing, or all of it.')
       .addStringOption((o) => o.setName('field').setDescription('What to reset').setRequired(true).addChoices(...FIELDS.map((value) => ({ name: value, value })), { name: 'all', value: 'all' })))
     .addSubcommand((s) => s.setName('view').setDescription("Show how Petto's look in this server is set.")),
@@ -142,8 +146,14 @@ module.exports = {
       if (sub === 'namestyle') {
         const effect = EFFECTS.find(([, id]) => String(id) === interaction.options.getString('effect', true));
         const font = FONTS.find(([, id]) => String(id) === (interaction.options.getString('font') ?? '11')) ?? FONTS[0];
+        const optNames = ['color', 'second-color', 'third-color', 'fourth-color', 'fifth-color'];
         const colors = [hexToInt(interaction.options.getString('color', true))];
-        if (effect[2] === 2) colors.push(hexToInt(interaction.options.getString('second-color') ?? ''));
+        for (let i = 1; i < effect[2]; i++) {
+          const raw = interaction.options.getString(optNames[i]);
+          if (raw != null) colors.push(hexToInt(raw));
+          else if (effect[2] > 2) colors.push(DEFAULT_EXTRA_COLORS[i]);
+          else colors.push(null);
+        }
         if (colors.some((color) => color === null)) return reply(interaction, t(lang, 'customize.style.colors', { emoji: EMOJI.DENY, count: effect[2] }), COLORS.RED);
         await apply(interaction, 'namestyle', { fontId: font[1], effectId: effect[1], colors });
         return reply(interaction, t(lang, 'customize.done.set', { emoji: EMOJI.APPROVE, field: fieldName('namestyle') }), COLORS.GREEN);

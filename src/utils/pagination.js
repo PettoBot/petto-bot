@@ -11,7 +11,7 @@
 // who clicked with the page only they see, and the buttons of that answer turn it in place.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } = require('discord.js');
 const { parseEmbedScript, toTemplateData } = require('./embedScript');
-const { build, hasSendablePayload, formatEmbedError } = require('./embedBuilder');
+const { build, hasSendablePayload, sanitizeRawEmbeds, formatEmbedError } = require('./embedBuilder');
 const { isV2, readV2Code } = require('./embedV2');
 const { extractReactRepliesFromTemplate } = require('./messageFlags');
 const { t } = require('../i18n');
@@ -184,7 +184,8 @@ async function renderPage(record, index, ctx, { getTemplate, navLang = ctx.lang 
   if (source.type === 'message') {
     built = source.v2
       ? { components: source.components ?? [], embeds: [], files: [], flags: MessageFlags.IsComponentsV2 }
-      : { content: source.content || undefined, embeds: source.embeds ?? [], components: source.components ?? [], files: [] };
+      : { content: source.content || undefined, embeds: sanitizeRawEmbeds(source.embeds), components: source.components ?? [], files: [] };
+    if (!hasSendablePayload(built)) return { error: 'emptyPage', vars: { page: current + 1 } };
   } else {
     const found = await dataOfSource(source, { guildId: ctx.guild?.id, lang: ctx.lang, getTemplate });
     if (found.error) return found;

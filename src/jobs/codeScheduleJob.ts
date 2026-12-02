@@ -2,6 +2,7 @@
 // Runs the commands that Petto Code scheduled with scheduleUniqueCC (db/commandData `schedule`): every few seconds the ones that are due are taken and run.
 // They are kept in the database, so a restart does not lose them; one that was due while the bot was off runs when it is back.
 const commandData = require('../db/commandData') as { schedule: { claimDue(limit: number): Promise<Array<{ guildId: string; name: string; id: string; userId: string; channelId: string; data: unknown; origin?: string }>> } };
+const { isTransientBridgeError } = require('../db/sqlBridge') as { isTransientBridgeError(error: unknown): boolean };
 const logger = require('../utils/logger') as { info(text: string): void; warn(text: string): void; error(text: string, error?: unknown): void };
 const { exclusiveTask } = require('../utils/concurrency') as { exclusiveTask(task: () => Promise<void>): () => Promise<void> };
 
@@ -15,7 +16,12 @@ export function startCodeScheduleJob(client: unknown, options: { pollMs?: number
       await runScheduled(client, entry).catch((error: Error) => logger.error(`A scheduled command (${entry.name}) crashed in guild ${entry.guildId}:`, error));
     }
   });
-  const tick = (): void => { run().catch((error: Error) => logger.error('The job of the scheduled commands failed:', error)); };
+  const tick = (): void => {
+    run().catch((error: Error) => {
+      if (isTransientBridgeError(error)) logger.warn(`Scheduled commands job skipped (transient bridge error): ${error?.message ?? error}`);
+      else logger.error('The job of the scheduled commands failed:', error);
+    });
+  };
   const first = setTimeout(tick, 15_000);
   const timer = setInterval(tick, options.pollMs ?? POLL_MS);
   first.unref?.();

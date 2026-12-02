@@ -7,6 +7,8 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+// Cap parsed durations to 10 years so hostile inputs (e.g. 500000000000000d) never overflow Postgres bigint (code 22003).
+const MAX_DURATION_MS = 10 * 365 * DAY;
 
 // Every way of writing a unit, in English, Spanish and Portuguese.
 const UNITS = new Map();
@@ -50,12 +52,13 @@ function parseDuration(str) {
     index = PIECE.lastIndex;
     pieces += 1;
   }
-  if (pieces > 0 && Number.isFinite(total) && total > 0) return Math.round(total);
+  if (pieces > 0 && Number.isFinite(total) && total > 0 && total <= MAX_DURATION_MS) return Math.round(total);
+  if (pieces > 0 && total > MAX_DURATION_MS) return null;
 
   // Whatever the pieces did not understand, the ms library may (it knows plain numbers and a few more spellings).
   const value = ms(text);
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
-  return value;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_DURATION_MS) return null;
+  return Math.round(value);
 }
 
 /**

@@ -55,7 +55,7 @@ async function wallet(interaction, lang) {
     const user = interaction.user;
     const [data, moves] = await Promise.all([walletDb.getWallet(user.id), walletDb.lastMovements(user.id, 4)]);
     const status = rules.claimStatus(data.lastDaily, new Date());
-    const member = interaction.inGuild() ? await interaction.guild?.members.fetch(user.id).catch(() => null) : null;
+    const member = interaction.guild ? await interaction.guild.members.fetch(user.id).catch(() => null) : null;
     const avatar = await picture((member ?? user).displayAvatarURL({ size: 256, extension: 'png' }));
     const png = image.renderWalletImage({
         name: member?.displayName ?? user.username, avatar, balance: formatNumber(lang, data.balance), title: t(lang, 'ceramos.title'),

@@ -11,6 +11,12 @@ const { t, guildLanguage, runWithLanguage } = require('../i18n');
 const { sendDm } = require('../utils/dmOrigin');
 
 const POLL_INTERVAL_MS = 60_000;
+// One inaccessible case must not stall other expirations or retry Discord every minute.
+const permissionRetries = new Map();
+const RETRY_START_MS = 10 * 60_000;
+const RETRY_MAX_MS = 6 * 60 * 60_000;
+const caseKey = (sanction) => `${sanction.guild_id}:${sanction.case_number}`;
+const missingPermission = (error) => [50001, 50013].includes(Number(error?.code)) || Number(error?.status) === 403;
 // i18n-ignore: saved as the reason of the case in English, like before; caseFormat.displayReason translates it when shown
 const EXPIRY_REASON = 'Automatic expiry';
 
@@ -30,19 +36,30 @@ async function resolveTarget(client, userId) {
 
 async function processExpiredSanctions(client) {
   const expired = await getExpiredSanctions();
+  const pendingKeys = new Set(expired.map(caseKey));
+  for (const key of permissionRetries.keys()) if (!pendingKeys.has(key)) permissionRetries.delete(key);
 
   await forEachWithConcurrency(expired, async (sanction) => {
+    const key = caseKey(sanction);
+    const retry = permissionRetries.get(key);
+    if (retry && retry.at > Date.now()) return;
     try {
-      const guild = await client.guilds.fetch(sanction.guild_id).catch(() => null);
+      const guild = await client.guilds.fetch(sanction.guild_id).catch((error) => { if (Number(error?.code) === 10004) return null; throw error; });
       if (!guild) {
         await deactivateCase(sanction.guild_id, sanction.case_number);
+        permissionRetries.delete(key);
         return;
       }
       // A job runs outside of any server: what it writes (audit log, sanction log) uses the server's language.
       const lang = await guildLanguage(guild.id);
       await runWithLanguage(lang, () => expireSanction(client, guild, sanction, lang));
+      permissionRetries.delete(key);
     } catch (err) {
-      logger.error(`Failed to process expired sanction (case #${sanction.case_number}, guild ${sanction.guild_id}):`, err);
+      if (missingPermission(err)) {
+        const delay = Math.min(RETRY_MAX_MS, retry ? retry.delay * 2 : RETRY_START_MS);
+        permissionRetries.set(key, { at: Date.now() + delay, delay });
+        logger.warn(`Expired sanction remains pending (case #${sanction.case_number}, guild ${sanction.guild_id}): missing Discord permissions or role hierarchy; retry in ${Math.round(delay / 60_000)} minutes.`);
+      } else logger.error(`Failed to process expired sanction (case #${sanction.case_number}, guild ${sanction.guild_id}):`, err);
     }
   }, config.jobConcurrency);
 }
@@ -58,7 +75,7 @@ async function expireSanction(client, guild, sanction, lang) {
       if (err.code !== 10026) throw err;
     }
   } else if (sanction.type === 'tempmute') {
-    const member = await guild.members.fetch(sanction.user_id).catch(() => null);
+    const member = await guild.members.fetch(sanction.user_id).catch((error) => { if (Number(error?.code) === 10007) return null; throw error; });
     if (member) await member.timeout(null, t(lang, 'moderation.expiry.audit.tempmute'));
   }
 

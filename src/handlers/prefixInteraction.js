@@ -294,6 +294,8 @@ function buildPseudoInteraction(message, { commandName, subcommand, subcommandGr
   const pseudo = {
     isChatInputCommand: () => true,
     isMessageContextMenuCommand: () => false,
+    inGuild: () => Boolean(message.guild && message.guild.id),
+    inCachedGuild: () => Boolean(message.guild),
     commandName,
     guild: message.guild,
     guildId: message.guild.id,

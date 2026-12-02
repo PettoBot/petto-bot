@@ -7,6 +7,7 @@ const { buildEntryCard, buildEnterRow, buildClaimRow, sendGiveawayResponse } = r
 const { EMOJI } = require('./emojis');
 const logger = require('./logger');
 const { t, tn, currentLanguage, guildLanguage, runWithLanguage } = require('../i18n');
+const nx = require('../engines/nx');
 
 // The default messages (used when the server wrote none) are the catalog texts `giveaways.default.*`, in the server's language;
 // their {gw.*} and {user} variables are filled by the template engine.
@@ -85,20 +86,9 @@ function buildPresetText(presetRoles, lang = currentLanguage()) {
   return lines.join('\n');
 }
 
+/** Fair weighted draw without replacement — powered by Motor Nexus 3 (NX3 — Rust WebAssembly). */
 function weightedDraw(pool, count) {
-  const items = pool.map((i) => ({ ...i }));
-  const winners = [];
-  while (items.length && winners.length < count) {
-    const total = items.reduce((s, i) => s + i.weight, 0);
-    let r = Math.random() * total;
-    let idx = 0;
-    for (; idx < items.length - 1; idx++) {
-      r -= items[idx].weight;
-      if (r <= 0) break;
-    }
-    winners.push(items.splice(idx, 1)[0].userId);
-  }
-  return winners;
+  return nx.weightedDraw(pool, count);
 }
 
 /** Builds the weighted entry pool for a giveaway, fetching members only if a preset is attached (flat weight-1 otherwise). */

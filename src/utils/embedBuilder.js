@@ -107,11 +107,11 @@ async function buildOneEmbed(e, ctx) {
 
   if (title) {
     const resolvedTitle = await resolve(title, ctx);
-    if (resolvedTitle) embed.setTitle(resolvedTitle);
+    if (resolvedTitle?.trim()) embed.setTitle(resolvedTitle);
   }
   if (description) {
     const resolvedDescription = await resolve(description, ctx);
-    if (resolvedDescription) embed.setDescription(resolvedDescription);
+    if (resolvedDescription?.trim()) embed.setDescription(resolvedDescription);
   }
   if (e.color !== null && e.color !== undefined && e.color !== '') embed.setColor(e.color);
   if (url) {
@@ -132,13 +132,13 @@ async function buildOneEmbed(e, ctx) {
     const iconURL = author.icon ? validUrl(await resolve(author.icon, ctx)) : undefined;
     const authorUrl = author.url ? validUrl(await resolve(author.url, ctx)) : undefined;
     const authorName = await resolve(author.name, ctx);
-    if (authorName) embed.setAuthor({ name: authorName, iconURL, url: authorUrl });
+    if (authorName?.trim()) embed.setAuthor({ name: authorName, iconURL, url: authorUrl });
   }
 
   if (footer) {
     const iconURL = footer.icon ? validUrl(await resolve(footer.icon, ctx)) : undefined;
     const footerText = await resolve(footer.text, ctx);
-    if (footerText) embed.setFooter({ text: footerText, iconURL });
+    if (footerText?.trim()) embed.setFooter({ text: footerText, iconURL });
   }
 
   for (const [index, f] of (Array.isArray(e.fields) ? e.fields : []).entries()) {
@@ -148,11 +148,11 @@ async function buildOneEmbed(e, ctx) {
     // Discord rejects fields without both values. Old templates could contain an
     // unfinished field from the editor, so ignore that invalid row instead of
     // failing the whole message with a generic CombinedPropertyError.
-    if (!name || !value) continue;
+    if (!name.trim() || !value.trim()) continue;
     try {
       const resolvedName = await resolve(name, ctx);
       const resolvedValue = await resolve(value, ctx);
-      if (!resolvedName || !resolvedValue) continue;
+      if (!resolvedName?.trim() || !resolvedValue?.trim()) continue;
       embed.addFields({ name: resolvedName, value: resolvedValue, inline: booleanValue(f.inline) });
     } catch (error) {
       throw new Error(t(ctx.lang ?? currentLanguage(), 'embeds.builder.badField', { number: index + 1, error: error.message }), { cause: error });
@@ -160,6 +160,43 @@ async function buildOneEmbed(e, ctx) {
   }
 
   return embed;
+}
+
+/**
+ * Whether an embed (EmbedBuilder or raw Discord JSON) has at least one visible field so Discord will accept it.
+ * An embed with only `color` or `timestamp` (for example after variables resolve to empty text) is rejected by
+ * Discord with `50035 data.embeds[i].description[BASE_TYPE_REQUIRED]`.
+ */
+function hasEmbedRenderableContent(embed) {
+  const d = typeof embed?.toJSON === 'function' ? embed.toJSON() : embed?.data ?? embed;
+  if (!d || typeof d !== 'object') return false;
+  if (typeof d.title === 'string' && d.title.trim()) return true;
+  if (typeof d.description === 'string' && d.description.trim()) return true;
+  if (typeof d.author?.name === 'string' && d.author.name.trim()) return true;
+  if (typeof d.footer?.text === 'string' && d.footer.text.trim()) return true;
+  if (d.image?.url || d.thumbnail?.url) return true;
+  if (Array.isArray(d.fields) && d.fields.some((f) => typeof f?.name === 'string' && f.name.trim() && typeof f?.value === 'string' && f.value.trim())) return true;
+  return false;
+}
+
+/** Cleans raw Discord embed JSON objects (e.g. from message snapshots) so empty text fields never trigger 50035. */
+function sanitizeRawEmbeds(rawEmbeds) {
+  if (!Array.isArray(rawEmbeds)) return [];
+  const out = [];
+  for (const raw of rawEmbeds.slice(0, 10)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const d = typeof raw.toJSON === 'function' ? raw.toJSON() : { ...raw };
+    if (typeof d.title !== 'string' || !d.title.trim()) delete d.title;
+    if (typeof d.description !== 'string' || !d.description.trim()) delete d.description;
+    if (d.author && (typeof d.author.name !== 'string' || !d.author.name.trim())) delete d.author;
+    if (d.footer && (typeof d.footer.text !== 'string' || !d.footer.text.trim())) delete d.footer;
+    if (Array.isArray(d.fields)) {
+      d.fields = d.fields.filter((f) => typeof f?.name === 'string' && f.name.trim() && typeof f?.value === 'string' && f.value.trim());
+      if (!d.fields.length) delete d.fields;
+    }
+    if (hasEmbedRenderableContent(d)) out.push(d);
+  }
+  return out;
 }
 
 /**
@@ -265,9 +302,10 @@ async function build(data, ctx = {}) {
       if (card.placement !== 'attachment' && builtEmbeds.length) builtEmbeds[0].setImage(`attachment://${CARD_FILE_NAME}`);
     }
   }
+  const validEmbeds = builtEmbeds.filter(hasEmbedRenderableContent);
   return {
     content: content ? await resolve(content, ctx) : undefined,
-    embeds: builtEmbeds,
+    embeds: validEmbeds,
     // A button with actions is answered in a server: a message for a DM (the join DM) leaves it out.
     components: buildButtonRows(buttons, ctx.channel?.isDMBased?.() ? null : ctx.guild),
     files,
@@ -322,4 +360,4 @@ function hasSendablePayload(payload) {
   return Boolean(payload && (payload.content?.trim() || payload.embeds?.length || payload.components?.length || payload.files?.length));
 }
 
-module.exports = { parseColor, validUrl, build, buildRawPreview, hasContent, hasSendablePayload, formatEmbedError };
+module.exports = { parseColor, validUrl, build, buildRawPreview, hasContent, hasSendablePayload, hasEmbedRenderableContent, sanitizeRawEmbeds, formatEmbedError };

@@ -125,6 +125,36 @@ function normalizeQuestion(input, index = 0, seen = new Set()) {
     question.options = options;
     if (type === 'multi') question.max_choices = whole(input?.max_choices, 1, options.length, options.length);
   }
+  if (Array.isArray(input?.subquestions) && input.subquestions.length) {
+    const subs = [];
+    for (let i = 0; i < input.subquestions.length && subs.length < 5; i += 1) {
+      const s = input.subquestions[i];
+      if (!s || typeof s !== 'object') continue;
+      const sLabel = clip(s.label, LIMITS.label);
+      if (!sLabel) continue;
+      const sType = QUESTION_TYPES.includes(s.type) ? s.type : 'short';
+      let sId = /^[a-z0-9_-]{1,20}$/i.test(String(s.id ?? '')) ? String(s.id) : `${id.slice(0, 12)}_s${i + 1}`;
+      while (seen.has(sId)) sId = `${sId.slice(0, 17)}${seen.size}`;
+      seen.add(sId);
+      const mode = ['always', 'not_empty', 'equals', 'includes'].includes(s.show_when?.mode) ? s.show_when.mode : 'always';
+      const condVal = mode === 'equals' || mode === 'includes' ? clip(s.show_when?.value, 100) : '';
+      const sub = {
+        id: sId, type: sType, label: sLabel,
+        help: clip(s.help, LIMITS.help) || null,
+        placeholder: clip(s.placeholder, LIMITS.placeholder) || null,
+        required: s.required === true,
+        show_when: condVal ? { mode, value: condVal } : { mode: (mode === 'equals' || mode === 'includes') ? 'not_empty' : mode },
+      };
+      if (CHOICE_TYPES.includes(sType)) {
+        const sOpts = [...new Set((Array.isArray(s.options) ? s.options : String(s.options ?? '').split(/\r?\n|\|/)).map((o) => clip(o, LIMITS.option)).filter(Boolean))].slice(0, LIMITS.options);
+        if (sOpts.length < 2) continue;
+        sub.options = sOpts;
+        if (sType === 'multi') sub.max_choices = whole(s.max_choices, 1, sOpts.length, sOpts.length);
+      }
+      subs.push(sub);
+    }
+    if (subs.length) question.subquestions = subs;
+  }
   return question;
 }
 
@@ -430,25 +460,63 @@ function shareUrl(form, lang = 'en') {
 }
 
 /** Every answer of a form, from the values collected page by page, as it is stored: [{ id, label, type, value }]. */
-function collectAnswers(form, values) {
-  return normalizeQuestions(form?.questions).map((q) => {
-    const raw = values?.[q.id];
-    let value;
-    if (q.type === 'multi') value = (Array.isArray(raw) ? raw : []).map((v) => q.options[Number(String(v).slice(1))]).filter(Boolean);
-    else if (q.type === 'choice') value = q.options[Number(String(raw ?? '').slice(1))] ?? '';
-    else if (q.type === 'yesno') value = raw === 'yes' || raw === 'no' ? raw : '';
-    else value = clip(raw, q.type === 'paragraph' ? LIMITS.paragraph : q.type === 'number' ? 30 : LIMITS.short);
-    return { id: q.id, label: q.label, type: q.type, value };
-  });
+function subquestionMatches(sub, parent, rawParent) {
+  const cond = sub?.show_when ?? { mode: 'always' };
+  if (cond.mode === 'always') return true;
+  const toVals = (v) => {
+    if (v === undefined || v === null) return [];
+    if (Array.isArray(v)) return v.flatMap(toVals);
+    const s = String(v).trim();
+    if (!s) return [];
+    if (CHOICE_TYPES.includes(parent.type) && /^o(\d+)$/.test(s) && Array.isArray(parent.options)) {
+      const opt = parent.options[Number(s.slice(1))];
+      return opt ? [s, opt] : [s];
+    }
+    return [s];
+  };
+  const vals = toVals(rawParent);
+  if (cond.mode === 'not_empty') return vals.length > 0;
+  const target = String(cond.value ?? '').trim().toLowerCase();
+  if (!target) return vals.length > 0;
+  if (cond.mode === 'equals') return vals.some((v) => v.toLowerCase() === target);
+  if (cond.mode === 'includes') return vals.some((v) => v.toLowerCase().includes(target));
+  return false;
 }
 
-/** Whether every required question has an answer (a last check before a submission is stored). */
+function readOneAnswer(q, raw) {
+  if (q.type === 'multi') return (Array.isArray(raw) ? raw : []).map((v) => q.options[Number(String(v).slice(1))]).filter(Boolean);
+  if (q.type === 'choice') return q.options[Number(String(raw ?? '').slice(1))] ?? '';
+  if (q.type === 'yesno') return raw === 'yes' || raw === 'no' ? raw : '';
+  return clip(raw, q.type === 'paragraph' ? LIMITS.paragraph : q.type === 'number' ? 30 : LIMITS.short);
+}
+
+function collectAnswers(form, values) {
+  const out = [];
+  for (const q of normalizeQuestions(form?.questions)) {
+    const raw = values?.[q.id];
+    out.push({ id: q.id, label: q.label, type: q.type, value: readOneAnswer(q, raw) });
+    for (const sub of q.subquestions ?? []) {
+      if (!subquestionMatches(sub, q, raw)) continue;
+      out.push({ id: sub.id, label: `${q.label} › ${sub.label}`, type: sub.type, value: readOneAnswer(sub, values?.[sub.id]), parent_id: q.id });
+    }
+  }
+  return out;
+}
+
+/** Whether every required question (and active required subquestion) has an answer (a last check before a submission is stored). */
 function missingRequired(form, answers) {
   const byId = new Map(answers.map((a) => [a.id, a]));
-  return normalizeQuestions(form?.questions).filter((q) => {
-    const value = byId.get(q.id)?.value;
-    return q.required && (value === undefined || value === '' || (Array.isArray(value) && !value.length));
-  }).map((q) => q.label);
+  const missing = [];
+  const isEmpty = (v) => v === undefined || v === '' || (Array.isArray(v) && !v.length);
+  for (const q of normalizeQuestions(form?.questions)) {
+    const ans = byId.get(q.id);
+    if (q.required && isEmpty(ans?.value)) missing.push(q.label);
+    for (const sub of q.subquestions ?? []) {
+      if (!byId.has(sub.id)) continue;
+      if (sub.required && isEmpty(byId.get(sub.id)?.value)) missing.push(`${q.label} › ${sub.label}`);
+    }
+  }
+  return missing;
 }
 
 /** An answer as people read it. */

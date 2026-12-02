@@ -5,6 +5,7 @@ const { listCompiled: listAutomodRules, countHit } = require('../db/automodRules
 const { findBannedWord, isExcessiveCaps, hasMassMentions, hasUnauthorizedInvite, isRepeatFlood, isTooLong } = require('../utils/automodChecks');
 const { applyAutomodAction } = require('../utils/automodAction');
 const { handleHoneypotMessage } = require('../utils/honeypot');
+const { isTransientBridgeError } = require('../db/sqlBridge');
 const logger = require('../utils/logger');
 const { extractUrls } = require('../utils/safeBrowsing');
 const { findKnownMalicious } = require('../db/maliciousLinks');
@@ -23,7 +24,8 @@ module.exports = {
     try {
       if (await handleHoneypotMessage(message)) return;
     } catch (err) {
-      logger.error(`Honeypot scan failed for message ${message.id} in guild ${message.guild.id}:`, err);
+      if (isTransientBridgeError(err)) logger.warn(`Honeypot scan skipped for message ${message.id} in guild ${message.guild.id} (transient bridge error): ${err?.message ?? err}`);
+      else logger.error(`Honeypot scan failed for message ${message.id} in guild ${message.guild.id}:`, err);
     }
 
     if (message.author.bot || !message.member) return;
