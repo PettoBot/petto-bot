@@ -5829,12 +5829,12 @@ create table if not exists gd_notify_config (
   event_role_id     text,
   show_banner       boolean not null default true,
   show_description  boolean not null default false,
-  show_buttons      boolean not null default true,
+  show_buttons      boolean not null default false,
   updated_at        timestamptz not null default now()
 );
 alter table gd_notify_config add column if not exists show_banner boolean not null default true;
 alter table gd_notify_config add column if not exists show_description boolean not null default false;
-alter table gd_notify_config add column if not exists show_buttons boolean not null default true;
+alter table gd_notify_config add column if not exists show_buttons boolean not null default false;
 alter table gd_notify_config enable row level security;
 
 create table if not exists gd_notify_state (
