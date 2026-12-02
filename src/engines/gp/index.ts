@@ -3,7 +3,7 @@
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-const { gdEmoji, gdRankEmoji } = require('./emojis') as typeof import('./emojis');
+const { gdDiffEmoji, gdDiffEmojiObj, gdEmoji, gdRankEmoji } = require('./emojis') as typeof import('./emojis');
 
 export const ENGINE_ID = 'GP1' as const;
 export const ENGINE_NAME = 'Geometry Petto' as const;
@@ -149,9 +149,9 @@ export function findCropBounds(
 /** Resolves GD rank trophy emoji via GP1 Rust WASM. */
 export function rankEmoji(rank: number): string {
   const r = Math.max(0, Math.trunc(Number(rank) || 0));
-  if (!r) return '🏅';
+  if (!r) return gdEmoji('unranked');
   const tier = wasmActive && wasmExports ? wasmExports.gp_rank_tier(r) : (r === 1 ? 0 : r <= 10 ? 1 : r <= 50 ? 2 : r <= 100 ? 3 : r <= 200 ? 4 : r <= 500 ? 5 : r <= 1000 ? 6 : r <= 5000 ? 7 : r <= 10000 ? 8 : r <= 50000 ? 9 : 10);
-  return tier === 255 ? '🏅' : gdRankEmoji(tier);
+  return tier === 255 ? gdEmoji('unranked') : gdRankEmoji(tier);
 }
 
 /** Resolves GD glow color (col2 unless near-black, else col1). */
@@ -881,7 +881,7 @@ export async function renderDetailedStatsBuffer(profile: Record<string, any>): P
   return canvas.toBuffer('image/png');
 }
 
-export { gdEmoji };
+export { gdDiffEmoji, gdDiffEmojiObj, gdEmoji };
 export const isWasmActive = (): boolean => wasmActive;
 
 export const engineInfo = (): GpEngineInfo => ({

@@ -187,7 +187,13 @@ async function buildProfilePayload(profile: Record<string, any>, detailed = fals
   if (iconBuf) files.push(new AttachmentBuilder(iconBuf, { name: 'icons.png' }));
   if (statsBuf) files.push(new AttachmentBuilder(statsBuf, { name: 'detailed.png' }));
 
-  const modBadge = profile.moderator === 2 ? '👑 ' : profile.moderator === 1 ? '🛡️ ' : '';
+  const modBadge = profile.moderator === 3
+    ? `${em('modleaderboard')} `
+    : profile.moderator === 2
+      ? `${em('modelder')} `
+      : profile.moderator === 1
+        ? `${em('mod')} `
+        : '';
   const rank = Number(profile.rank ?? 0);
   const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
 
@@ -240,7 +246,7 @@ async function buildProfilePayload(profile: Record<string, any>, detailed = fals
       type: 2, style: 2,
       custom_id: `${GD_BTN_PREFIX}lvls:${profile.playerID}:0:${String(profile.username).slice(0, 28)}`,
       label: 'Levels',
-      emoji: btnEmoji('star'),
+      emoji: btnEmoji('levels'),
     });
   }
   if (profile.accountID) {
@@ -302,6 +308,7 @@ function buildLevelByPayload(
     label: String(lv.name || 'Level').slice(0, 100),
     value: String(lv.id),
     description: `${lv.difficulty || 'NA'}${Number(lv.stars ?? 0) > 0 ? ` · ${lv.stars}★` : ''} · ID ${lv.id}`.slice(0, 100),
+    emoji: gp.gdDiffEmojiObj(lv.difficulty),
   }));
 
   const safeUser = creatorName.slice(0, 28);
@@ -624,7 +631,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     const rankLine = targetRank > 0
       ? `### ${gp.rankEmoji(targetRank)} ${fmt(targetRank)}. ${profile.username}`
-      : `### 🏅 ${profile.username}`;
+      : `### ${gp.rankEmoji(0)} ${profile.username}`;
     const targetText = [
       rankLine,
       statPair('star', profile.stars, 'moon', profile.moons),

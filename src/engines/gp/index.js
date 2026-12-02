@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.engineInfo = exports.isWasmActive = exports.gdEmoji = exports.ENGINE_VERSION = exports.ENGINE_NAME = exports.ENGINE_ID = void 0;
+exports.engineInfo = exports.isWasmActive = exports.gdEmoji = exports.gdDiffEmojiObj = exports.gdDiffEmoji = exports.ENGINE_VERSION = exports.ENGINE_NAME = exports.ENGINE_ID = void 0;
 exports.applyMultiplyTint = applyMultiplyTint;
 exports.findCropBounds = findCropBounds;
 exports.rankEmoji = rankEmoji;
@@ -28,7 +28,9 @@ exports.renderDetailedStatsBuffer = renderDetailedStatsBuffer;
 const fs = require('node:fs');
 const path = require('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
-const { gdEmoji, gdRankEmoji } = require('./emojis');
+const { gdDiffEmoji, gdDiffEmojiObj, gdEmoji, gdRankEmoji } = require('./emojis');
+exports.gdDiffEmoji = gdDiffEmoji;
+exports.gdDiffEmojiObj = gdDiffEmojiObj;
 exports.gdEmoji = gdEmoji;
 exports.ENGINE_ID = 'GP1';
 exports.ENGINE_NAME = 'Geometry Petto';
@@ -138,9 +140,9 @@ function findCropBounds(rgba, width, height, alphaThresh = 10, padding = 1) {
 function rankEmoji(rank) {
     const r = Math.max(0, Math.trunc(Number(rank) || 0));
     if (!r)
-        return '🏅';
+        return gdEmoji('unranked');
     const tier = wasmActive && wasmExports ? wasmExports.gp_rank_tier(r) : (r === 1 ? 0 : r <= 10 ? 1 : r <= 50 ? 2 : r <= 100 ? 3 : r <= 200 ? 4 : r <= 500 ? 5 : r <= 1000 ? 6 : r <= 5000 ? 7 : r <= 10000 ? 8 : r <= 50000 ? 9 : 10);
-    return tier === 255 ? '🏅' : gdRankEmoji(tier);
+    return tier === 255 ? gdEmoji('unranked') : gdRankEmoji(tier);
 }
 /** Resolves GD glow color (col2 unless near-black, else col1). */
 function resolveGlowColor(col1, col2) {

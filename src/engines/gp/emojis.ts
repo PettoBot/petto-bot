@@ -36,16 +36,37 @@ export const GD_EMOJIS: Record<string, GdEmojiEntry> = {
   dislike:    { name: 'dislike',       id: '1577561473436225606', fallback: '👎' },
   clock:      { name: 'time',          id: '1577561425386405918', fallback: '⏱️' },
   music:      { name: 'music',         id: '1577561476174970980', fallback: '🎵' },
-  top1:       { name: 'top1',          id: '1577556840382726184', fallback: '🥇' },
-  top2:       { name: 'top2_10',       id: '1577556843939627099', fallback: '🥈' },
-  top3:       { name: 'top11_50',      id: '1577556833139429397', fallback: '🥉' },
+  top1:           { name: 'top1',              id: '1577556840382726184', fallback: '🥇' },
+  top2:           { name: 'top2_10',           id: '1577556843939627099', fallback: '🥈' },
+  top3:           { name: 'top11_50',          id: '1577556833139429397', fallback: '🥉' },
+  unranked:       { name: 'top50001_infinito', id: '1577556845743181846', fallback: '🎗️' },
+  mod:            { name: 'mod',               id: '1577707620179902594', fallback: '🛡️' },
+  modelder:       { name: 'modelder',          id: '1577707616283664534', fallback: '👑' },
+  modleaderboard: { name: 'modleaderboard',    id: '1577707618279882862', fallback: '🏆' },
+  levels:         { name: 'levels',            id: '1577708497250811975', fallback: '📁' },
+};
+
+export const GD_DIFF_EMOJIS: Record<string, { name: string; id: string }> = {
+  Auto:            { name: 'auto',         id: '1577707637808824330' },
+  Easy:            { name: 'easy',         id: '1577707763856056330' },
+  Normal:          { name: 'normal',       id: '1577707765948879100' },
+  Hard:            { name: 'hard',         id: '1577707647329640498' },
+  Harder:          { name: 'harder',       id: '1577707644905333006' },
+  Insane:          { name: 'insane',       id: '1577707642376290354' },
+  'Easy Demon':    { name: 'demoneasy',    id: '1577707634411307159' },
+  'Medium Demon':  { name: 'demonmedium',  id: '1577707632297377912' },
+  'Hard Demon':    { name: 'demonhard',    id: '1577707629155979264' },
+  'Insane Demon':  { name: 'demoninsane',  id: '1577707626869821564' },
+  'Extreme Demon': { name: 'demonextreme', id: '1577707625062072391' },
+  NA:              { name: 'unrated',      id: '1577707614572384356' },
+  Unrated:         { name: 'unrated',      id: '1577707614572384356' },
 };
 
 export const GD_RANK_TIERS: readonly GdEmojiEntry[] = [
   { name: 'top1',              id: '1577556840382726184', fallback: '🏆' },
   { name: 'top2_10',           id: '1577556843939627099', fallback: '🥇' },
   { name: 'top11_50',          id: '1577556833139429397', fallback: '🥈' },
-  { name: 'top51_100',         id: '',                    fallback: '🥉' },
+  { name: 'top51_100',         id: '1577556847513182282', fallback: '🥉' },
   { name: 'top101_200',        id: '1577556842123501650', fallback: '🏅' },
   { name: 'top201_500',        id: '1577556849518051451', fallback: '🏅' },
   { name: 'top501_1000',       id: '1577556838516391977', fallback: '🏅' },
@@ -63,6 +84,15 @@ export function gdEmoji(key: string): string {
 
 export function gdRankEmoji(tierIndex: number): string {
   const tier = GD_RANK_TIERS[tierIndex];
-  if (!tier) return '🏅';
+  if (!tier) return gdEmoji('unranked');
   return tier.id ? `<:${tier.name}:${tier.id}>` : tier.fallback;
+}
+
+export function gdDiffEmojiObj(diff: string | undefined): { name: string; id: string } {
+  return GD_DIFF_EMOJIS[String(diff ?? '')] ?? GD_DIFF_EMOJIS.NA;
+}
+
+export function gdDiffEmoji(diff: string | undefined): string {
+  const e = gdDiffEmojiObj(diff);
+  return `<:${e.name}:${e.id}>`;
 }
