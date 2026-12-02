@@ -270,30 +270,60 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${username}\`.` });
       return;
     }
-    const board = await gp.fetchGDLeaderboard(profile.accountID, stat);
+    const [board, thumbBuf] = await Promise.all([
+      gp.fetchGDLeaderboard(profile.accountID, stat),
+      gp.renderThumbIconBuffer(profile).catch(() => null),
+    ]);
     if (!board.length) {
       await interaction.editReply({ content: `No se pudo obtener el leaderboard global para **${profile.username}**.` });
       return;
     }
-    const statIcon = stat === 'cp' ? em('cp') : stat === 'moons' ? em('moon') : em('star');
-    const lines = board.slice(0, 10).map((row) => {
-      const r = Number(row.rank ?? 0);
-      const val = stat === 'cp' ? Number(row.cp ?? 0) : stat === 'moons' ? Number(row.moons ?? 0) : Number(row.stars ?? 0);
-      const isTarget = String(row.accountID) === String(profile.accountID);
-      const nameStr = isTarget ? `**${row.username}** ◀` : String(row.username);
-      return `${gp.rankEmoji(r)} **#${formatNumber(lang, r)}** — ${nameStr} · ${statIcon} ${formatNumber(lang, val)}`;
-    });
+
+    const statMeta = stat === 'cp'
+      ? { icon: em('cp'), name: 'Creator Points', val: (p: any) => Number(p.cp ?? 0) }
+      : stat === 'moons'
+        ? { icon: em('moon'), name: 'Moons', val: (p: any) => Number(p.moons ?? 0) }
+        : { icon: em('star'), name: 'Stars', val: (p: any) => Number(p.stars ?? 0) };
+    const fmt = (n: unknown) => Number(n || 0).toLocaleString('en-US');
+
+    const idx = board.findIndex((r) => String(r.accountID) === String(profile.accountID));
+    const above = idx > 0 ? board.slice(Math.max(0, idx - 5), idx) : [];
+    const below = idx >= 0 ? board.slice(idx + 1, idx + 6) : board.slice(0, 5);
+    const targetRank = Number(profile.rank ?? (idx >= 0 ? board[idx].rank : 0) ?? 0);
+
+    const inner: any[] = [
+      { type: 10, content: `### ${statMeta.icon} Global Leaderboard — ${statMeta.name}` },
+      { type: 14, divider: true, spacing: 1 },
+    ];
+    if (above.length) {
+      inner.push({ type: 10, content: above.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** — ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
+      inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+
+    const rankLine = targetRank > 0
+      ? `### ${gp.rankEmoji(targetRank)} ${fmt(targetRank)}. ${profile.username}`
+      : `### 🏅 ${profile.username}`;
+    const targetText = [
+      rankLine,
+      `${em('star')} **${fmt(profile.stars)}** ${em('moon')} **${fmt(profile.moons)}**`,
+      `${em('diamond')} **${fmt(profile.diamonds)}** ${em('usercoin')} **${fmt(profile.userCoins)}**`,
+    ].join('\n');
+
+    inner.push(
+      thumbBuf
+        ? { type: 9, components: [{ type: 10, content: targetText }], accessory: { type: 11, media: { url: 'attachment://gdicon.png' }, description: null, spoiler: false } }
+        : { type: 10, content: targetText },
+    );
+
+    if (below.length) {
+      inner.push({ type: 14, divider: true, spacing: 1 });
+      inner.push({ type: 10, content: below.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** — ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
+    }
+
+    const files = thumbBuf ? [new AttachmentBuilder(thumbBuf, { name: 'gdicon.png' })] : [];
     await interaction.editReply({
-      components: [{
-        type: 17,
-        accent_color: 0x5865f2,
-        spoiler: false,
-        components: [
-          { type: 10, content: `### ${em('gdprofile')} Leaderboard Global · ${profile.username}\n${lines.join('\n')}` },
-          { type: 14, divider: true, spacing: 1 },
-          { type: 10, content: `-# Geometry Petto · Motor GP1 (${gp.engineInfo().runtime})` },
-        ],
-      }],
+      components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+      files,
       flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
     });
@@ -330,18 +360,26 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await interaction.editReply({ content: `No se encontraron niveles creados por \`${username}\`.` });
       return;
     }
-    const rows = levels.map((lv, i) => `**${i + 1}. ${lv.name}** (\`${lv.id}\`) — ${lv.difficulty || 'NA'} · ${em('star')} ${lv.stars ?? 0} · ${em('download')} ${formatNumber(lang, Number(lv.downloads ?? 0))}`);
+    const fmt = (n: unknown) => Number(n || 0).toLocaleString('en-US');
+    const inner: any[] = [
+      { type: 10, content: `Niveles de **${profile?.username ?? username}**` },
+      { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const lv of levels) {
+      const diffUrl = gp.buildDiffIconUrl(lv);
+      const starStr = Number(lv.stars ?? 0) > 0 ? ` · ${em('star')} **${lv.stars}**` : '';
+      const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
+      const content = [
+        `### **__${lv.name}__** by ${lv.author || profile?.username || username}`,
+        `${em('info')} ID: ${lv.id}${starStr} · ${lv.difficulty || 'NA'}`,
+        `${em('download')} \`${fmt(lv.downloads)}\`  ${Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like')} \`${fmt(lv.likes)}\`  ${em('clock')} ${lv.length || '?'}`,
+        song,
+      ].filter(Boolean).join('\n');
+      inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
+      inner.push({ type: 14, divider: true, spacing: 1 });
+    }
     await interaction.editReply({
-      components: [{
-        type: 17,
-        accent_color: 0x5865f2,
-        spoiler: false,
-        components: [
-          { type: 10, content: `### ${em('player')} Niveles de ${profile?.username ?? username}\n${rows.join('\n')}` },
-          { type: 14, divider: true, spacing: 1 },
-          { type: 10, content: `-# Geometry Petto · Motor GP1 (${gp.engineInfo().runtime})` },
-        ],
-      }],
+      components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
       flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
     });
