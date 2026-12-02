@@ -9,7 +9,7 @@ const discord_js_1 = require("discord.js");
 const gp = require('../engines/gp');
 const gdNotifyDb = require('../db/gdNotify');
 const logger = require('./logger');
-const POLL_MS = 3 * 60_000;
+const POLL_MS = 60_000;
 let timer = null;
 let running = false;
 function btnEmoji(key) {
@@ -98,14 +98,7 @@ function buildNotificationPayload(kind, level, bannerBuf, opts) {
         flags: discord_js_1.MessageFlags.IsComponentsV2,
     };
 }
-async function dispatchKind(client, kind, key, level) {
-    const prev = await gdNotifyDb.getLastState(kind);
-    await gdNotifyDb.setLastState(kind, key);
-    if (!prev || prev === key)
-        return; // First boot seeds state without spamming old levels
-    const subs = await gdNotifyDb.listSubscribedGuilds(kind);
-    if (!subs.length)
-        return;
+async function sendToSubscribers(client, kind, level, subs) {
     const needsBanner = subs.some((s) => s.showBanner);
     let bannerBuf = null;
     if (needsBanner) {
@@ -138,19 +131,55 @@ async function dispatchKind(client, kind, key, level) {
         catch { }
     }
 }
+async function dispatchRatedBatch(client, levels) {
+    if (!levels.length)
+        return;
+    const prevRaw = await gdNotifyDb.getLastState('rated');
+    const currentIds = levels.map((lv) => String(lv.id)).filter(Boolean);
+    if (!currentIds.length)
+        return;
+    if (!prevRaw) {
+        await gdNotifyDb.setLastState('rated', currentIds.join(','));
+        return; // First boot seeds recent rated IDs without spamming old levels
+    }
+    const seen = new Set(prevRaw.split(',').map((s) => s.trim()).filter(Boolean));
+    const fresh = levels.filter((lv) => lv.id && !seen.has(String(lv.id)));
+    if (!fresh.length)
+        return;
+    const merged = [...currentIds, ...[...seen].filter((id) => !currentIds.includes(id))].slice(0, 30);
+    await gdNotifyDb.setLastState('rated', merged.join(','));
+    const subs = await gdNotifyDb.listSubscribedGuilds('rated');
+    if (!subs.length)
+        return;
+    logger.info(`[GP1] gdNotifier: dispatching ${fresh.length} new rated level(s) to ${subs.length} guild(s).`);
+    for (const lv of [...fresh].reverse()) {
+        await sendToSubscribers(client, 'rated', lv, subs);
+    }
+}
+async function dispatchKind(client, kind, key, level) {
+    const prev = await gdNotifyDb.getLastState(kind);
+    await gdNotifyDb.setLastState(kind, key);
+    if (!prev || prev === key)
+        return; // First boot seeds state without spamming old levels
+    const subs = await gdNotifyDb.listSubscribedGuilds(kind);
+    if (!subs.length)
+        return;
+    logger.info(`[GP1] gdNotifier: dispatching new ${kind} (${level.name || level.id}) to ${subs.length} guild(s).`);
+    await sendToSubscribers(client, kind, level, subs);
+}
 async function pollOnce(client) {
     if (running)
         return;
     running = true;
     try {
         const [ratedList, daily, weekly, ev] = await Promise.all([
-            gp.fetchLatestRated(1).catch(() => []),
+            gp.fetchLatestRated(10).catch(() => []),
             gp.fetchDWE('daily', 0).catch(() => null),
             gp.fetchDWE('weekly', 0).catch(() => null),
             gp.fetchDWE('event', 0).catch(() => null),
         ]);
-        if (ratedList[0]?.id)
-            await dispatchKind(client, 'rated', String(ratedList[0].id), ratedList[0]);
+        if (ratedList.length)
+            await dispatchRatedBatch(client, ratedList);
         if (daily?.id)
             await dispatchKind(client, 'daily', `${daily.dweNumber || ''}:${daily.id}`, daily);
         if (weekly?.id)
@@ -215,7 +244,7 @@ function startGdNotifier(client) {
     timer = setInterval(() => { pollOnce(client).catch(() => { }); }, POLL_MS);
     if (typeof timer.unref === 'function')
         timer.unref();
-    logger.info('[GP1] Geometry Dash notifier started (poll every 3m).');
+    logger.info('[GP1] Geometry Dash notifier started (poll every 60s, batch 10 rated).');
 }
 function stopGdNotifier() {
     if (timer) {
