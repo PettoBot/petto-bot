@@ -270,7 +270,7 @@ async function buildProfilePayload(profile: Record<string, any>, detailed = fals
         type: 2, style: 2,
         custom_id: `${GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 28)}`,
         label: 'Detailed Stats',
-        emoji: btnEmoji('demon'),
+        emoji: btnEmoji('info'),
       });
     }
   }
@@ -336,7 +336,7 @@ function buildLevelByPayload(
       { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}lvls:${playerId}:${page + 1}:${safeUser}`, label: '▶', disabled: !hasMore },
     ],
   });
-  return { components, flags: MessageFlags.IsComponentsV2 as const, allowedMentions: { parse: [] as const } };
+  return { components, files: [], flags: MessageFlags.IsComponentsV2 as const, allowedMentions: { parse: [] as const } };
 }
 
 async function buildTop100Payload(rows: Array<Record<string, any>>, stat: 'stars' | 'cp', page: number) {
@@ -441,12 +441,13 @@ function buildLevelCommentsPayload(
   components.push({
     type: 1,
     components: [
+      { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}lvl:${levelId}`, label: '◀ Back' },
       { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}lcmt:${levelId}:${Math.max(0, page - 1)}:${mode}:${safeName}`, label: '◀', disabled: page === 0 },
       { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}lcmt:${levelId}:0:${nextMode}:${safeName}`, label: mode === 1 ? 'Recent' : 'Top', emoji: btnEmoji(mode === 1 ? 'clock' : 'like') },
       { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}lcmt:${levelId}:${page + 1}:${mode}:${safeName}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
     ],
   });
-  return { components, flags: MessageFlags.IsComponentsV2 as const, allowedMentions: { parse: [] as const } };
+  return { components, files: [], flags: MessageFlags.IsComponentsV2 as const, allowedMentions: { parse: [] as const } };
 }
 
 function buildAccountCommentsPayload(
@@ -481,11 +482,13 @@ function buildAccountCommentsPayload(
       {
         type: 1,
         components: [
+          { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}prof:${safeUser}`, label: '◀ Back' },
           { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}acmt:${accountId}:${Math.max(0, page - 1)}:${safeUser}`, label: '◀', disabled: page === 0 },
           { type: 2, style: 2, custom_id: `${GD_BTN_PREFIX}acmt:${accountId}:${page + 1}:${safeUser}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
         ],
       },
     ],
+    files: [],
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as const },
   };
@@ -745,11 +748,11 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
   const parts = raw.split(':');
   const action = parts[0];
   const lang = await languageOf(interaction);
+  await interaction.deferUpdate();
 
   if (action === 'dwe') {
     const kind = (parts[1] === 'weekly' || parts[1] === 'event' ? parts[1] : 'daily') as 'daily' | 'weekly' | 'event';
     const index = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
-    await interaction.deferUpdate();
     const level = await gp.fetchDWE(kind, index);
     if (!level) return;
     const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
@@ -762,7 +765,6 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
   if (action === 'top') {
     const stat = (parts[1] === 'cp' ? 'cp' : 'stars') as 'stars' | 'cp';
     const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
-    await interaction.deferUpdate();
     const rows = await gp.fetchTopLeaderboard(stat);
     if (!rows.length) return;
     await interaction.editReply(await buildTop100Payload(rows, stat, page));
@@ -773,20 +775,26 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
     const playerId = parts[1] || '';
     const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
     const uname = parts.slice(3).join(':') || playerId;
-    const isPagination = interaction.message?.components?.some((r: any) => JSON.stringify(r).includes(`${GD_BTN_PREFIX}lvls:${playerId}:`));
-    if (isPagination && page > 0) await interaction.deferUpdate();
-    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
     const apiPage = Math.floor((page * 5) / 10);
     const offset = (page * 5) % 10;
     const rawLevels = await gp.searchGDLevels(uname, { playerId, count: 10, page: apiPage });
     const slice = rawLevels.slice(offset, offset + 5);
-    if (!slice.length) {
-      await interaction.editReply({ content: `No se encontraron más niveles de **${uname}**.` });
-      return;
-    }
+    if (!slice.length) return;
     const hasMore = rawLevels.length > offset + 5 || rawLevels.length >= 10;
     await interaction.editReply(buildLevelByPayload(slice, uname, playerId, page, hasMore));
+    return;
+  }
+
+  if (action === 'lvl') {
+    const levelId = parts[1] || '';
+    const levels = await gp.searchGDLevels(levelId, { count: 1 });
+    const level = levels[0];
+    if (!level) return;
+    const [thumbUrl, aredlRank] = await Promise.all([
+      gp.fetchThumbUrl(level.id),
+      level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
+    ]);
+    await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
     return;
   }
 
@@ -795,18 +803,11 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
     const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
     const mode = parseInt(parts[3] || '0', 10) === 1 ? 1 : 0;
     const levelName = parts.slice(4).join(':') || `Level ${levelId}`;
-    const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
-    if (alreadyComments) await interaction.deferUpdate();
-    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
     const apiPage = Math.floor((page * 5) / 10);
     const offset = (page * 5) % 10;
     const { items, total } = await gp.fetchLevelCommentsPage(levelId, apiPage, mode);
     const slice = items.slice(offset, offset + 5);
-    if (!slice.length) {
-      await interaction.editReply({ content: `No se encontraron comentarios para **${levelName}**.` });
-      return;
-    }
+    if (!slice.length) return;
     await interaction.editReply(buildLevelCommentsPayload(levelId, levelName, slice, total, page, mode));
     return;
   }
@@ -815,61 +816,27 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
     const accountId = parts[1] || '';
     const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
     const uname = parts.slice(3).join(':') || accountId;
-    const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
-    if (alreadyComments) await interaction.deferUpdate();
-    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
     const apiPage = Math.floor((page * 5) / 10);
     const offset = (page * 5) % 10;
     const { items, total } = await gp.fetchAccountCommentsPage(accountId, apiPage);
     const slice = items.slice(offset, offset + 5);
-    if (!slice.length) {
-      await interaction.editReply({ content: `No hay comentarios públicos en el perfil de **${uname}**.` });
-      return;
-    }
+    if (!slice.length) return;
     await interaction.editReply(buildAccountCommentsPayload(accountId, uname, slice, total, page));
     return;
   }
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
   if (action === 'stats') {
     const accountId = parts[1] || '';
     const profile = await gp.fetchGDProfile(accountId);
-    if (!profile) {
-      await interaction.editReply({ content: 'No se pudieron cargar las estadísticas detalladas.' });
-      return;
-    }
-    const statsBuf = await gp.renderDetailedStatsBuffer(profile).catch(() => null);
-    if (!statsBuf) {
-      await interaction.editReply({ content: 'No se pudo generar la imagen de estadísticas.' });
-      return;
-    }
-    await interaction.editReply({
-      components: [{
-        type: 17,
-        accent_color: null,
-        spoiler: false,
-        components: [
-          { type: 10, content: `### ${em('demon')} ${profile.username}'s Detailed Stats` },
-          { type: 14, divider: true, spacing: 1 },
-          { type: 12, items: [{ media: { url: 'attachment://detailed.png' }, description: null, spoiler: false }] },
-        ],
-      }],
-      files: [new AttachmentBuilder(statsBuf, { name: 'detailed.png' })],
-      flags: MessageFlags.IsComponentsV2,
-      allowedMentions: { parse: [] },
-    });
+    if (!profile) return;
+    await interaction.editReply(await buildProfilePayload(profile, true));
     return;
   }
 
   if (action === 'prof') {
     const target = parts.slice(1).join(':');
     const profile = await gp.fetchGDProfile(target);
-    if (!profile) {
-      await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${target}\`.` });
-      return;
-    }
+    if (!profile) return;
     await interaction.editReply(await buildProfilePayload(profile, false));
   }
 }
@@ -879,14 +846,11 @@ export async function handleGdSelect(interaction: StringSelectMenuInteraction): 
   const picked = interaction.values[0];
   if (!picked) return;
   const lang = await languageOf(interaction);
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await interaction.deferUpdate();
 
   if (kind === 'prof') {
     const profile = await gp.fetchGDProfile(picked);
-    if (!profile) {
-      await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${picked}\`.` });
-      return;
-    }
+    if (!profile) return;
     await interaction.editReply(await buildProfilePayload(profile, false));
     return;
   }
@@ -894,10 +858,7 @@ export async function handleGdSelect(interaction: StringSelectMenuInteraction): 
   if (kind === 'lvl') {
     const levels = await gp.searchGDLevels(picked, { count: 1 });
     const level = levels[0];
-    if (!level) {
-      await interaction.editReply({ content: `No se encontró el nivel \`${picked}\`.` });
-      return;
-    }
+    if (!level) return;
     const [thumbUrl, aredlRank] = await Promise.all([
       gp.fetchThumbUrl(level.id),
       level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),

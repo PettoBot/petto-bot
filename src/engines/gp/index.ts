@@ -199,7 +199,7 @@ export function compareHardest(
 
 // ─── GD Direct API Connections (Boomlings, AREDL v2, Prevter, Diff-Faces, gdicon) ──
 
-const BOOMLINGS_BASE = 'https://www.boomlings.com/database';
+const BOOMLINGS_BASE = (process.env.GD_BOOMLINGS_PROXY || 'https://www.boomlings.com/database').replace(/\/+$/, '');
 const BOOMLINGS_SECRET = 'Wmfd2893gb7';
 
 const ASSET_HEADERS = {
@@ -810,7 +810,7 @@ export async function renderLevelBannerBuffer(level: Record<string, any>, thumbU
     return `${cut.trimEnd()}…`;
   };
 
-  // Left square (260×260): blurred thumb backdrop + crisp difficulty face centered
+  // Left square (260×260): blurred thumb backdrop + alpha-trimmed difficulty face centered pixel-perfectly
   ctx.save();
   roundRect(0, 0, H, H, RADIUS);
   ctx.clip();
@@ -818,11 +818,20 @@ export async function renderLevelBannerBuffer(level: Record<string, any>, thumbU
   ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
   ctx.fillRect(0, 0, H, H);
   if (diffImg) {
-    const maxFace = 208;
-    const s = Math.min(maxFace / Math.max(1, diffImg.width), maxFace / Math.max(1, diffImg.height));
-    const fw = Math.round(diffImg.width * s);
-    const fh = Math.round(diffImg.height * s);
-    ctx.drawImage(diffImg, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
+    const dc = createCanvas(diffImg.width, diffImg.height);
+    const dctx = dc.getContext('2d');
+    dctx.drawImage(diffImg, 0, 0);
+    const did = dctx.getImageData(0, 0, diffImg.width, diffImg.height);
+    const bounds = findCropBounds(did.data, diffImg.width, diffImg.height, 12, 2);
+    const sx = bounds ? bounds.x : 0;
+    const sy = bounds ? bounds.y : 0;
+    const sw = bounds ? bounds.w : diffImg.width;
+    const sh = bounds ? bounds.h : diffImg.height;
+    const maxFace = 196;
+    const s = Math.min(maxFace / Math.max(1, sw), maxFace / Math.max(1, sh));
+    const fw = Math.round(sw * s);
+    const fh = Math.round(sh * s);
+    ctx.drawImage(diffImg, sx, sy, sw, sh, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
   }
   ctx.restore();
 
@@ -849,9 +858,10 @@ export async function renderLevelBannerBuffer(level: Record<string, any>, thumbU
   ctx.textBaseline = 'alphabetic';
   const title = String(level.name || 'Level');
   const subtitle = `by ${level.author || 'Unknown'}`;
+  const starUnit = level.platformer ? 'Moons' : 'Stars';
   const detailParts = [
     level.difficulty || 'NA',
-    Number(level.stars ?? 0) > 0 ? `${level.stars}★` : null,
+    Number(level.stars ?? 0) > 0 ? `${level.stars} ${starUnit}` : null,
     level.length || null,
   ].filter(Boolean);
   const lines = [title, subtitle, detailParts.join(' · ')];
@@ -938,7 +948,7 @@ function drawBMText(ctx: any, font: BmFont, text: string, x: number, y: number, 
   }
 }
 
-/** Renders the 1900×840 Rateon-style detailed difficulty stats PNG for `/gd profile detailed:true`. */
+/** Renders the compact Rateon-style detailed difficulty stats PNG for `/gd profile detailed:true`. */
 export async function renderDetailedStatsBuffer(profile: Record<string, any>): Promise<Buffer | null> {
   const cl = profile.classicLevelsCompleted || {};
   const pl = profile.platformerLevelsCompleted || {};
@@ -966,38 +976,61 @@ export async function renderDetailedStatsBuffer(profile: Record<string, any>): P
     loadBMFonts(),
     ...[...nonDemons, ...demons].map(async ({ key }) => {
       const buf = await fetchBuf(`https://autonick.github.io/diff-faces/levels/none/${key}/none/none.png`);
-      if (buf) faceCache[key] = await loadImage(buf);
+      if (buf) {
+        const img = await loadImage(buf);
+        const c = createCanvas(img.width, img.height);
+        const t = c.getContext('2d');
+        t.drawImage(img, 0, 0);
+        const id = t.getImageData(0, 0, img.width, img.height);
+        const b = findCropBounds(id.data, img.width, img.height, 12, 2);
+        if (b) {
+          const out = createCanvas(b.w, b.h);
+          out.getContext('2d').drawImage(c, b.x, b.y, b.w, b.h, 0, 0, b.w, b.h);
+          faceCache[key] = out;
+        } else {
+          faceCache[key] = img;
+        }
+      }
     }),
   ]);
 
-  const W = 1900, H = 840, SECGAP = 20, ROW_H = (H - SECGAP) / 2;
-  const FACE = 270, GAPX = Math.round(FACE * 0.17), PADY = 10;
-  const HDR_S = 0.65, NUM_S = 0.60, PNUM_S = 0.57, HDR_H = Math.round(105 * HDR_S) + 10;
+  const W = 1380;
+  const H = 680;
+  const ROW_H = 330;
+  const SECGAP = 20;
+  const FACE = 112;
+  const COL_STEP = 216;
+  const HDR_S = 0.56;
+  const NUM_S = 0.52;
+  const PNUM_S = 0.50;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
   const fmt = (n: number) => n.toLocaleString('en-US');
 
-  const hdrStartX = Math.round((W - (6 * FACE + 5 * GAPX)) / 2);
-  const hdrClassicCX = hdrStartX + (3 * FACE + 2 * GAPX) / 2 + 150;
-  const hdrPlatCX = hdrStartX + 3 * (FACE + GAPX) + (3 * FACE + 2 * GAPX) / 2 - 150;
-
   const drawRow = (diffs: typeof nonDemons, cTot: number, pTot: number, rowY: number) => {
     const n = diffs.length;
-    const startX = Math.round((W - (n * FACE + (n - 1) * GAPX)) / 2);
+    const span = (n - 1) * COL_STEP;
+    const firstCX = Math.round((W - span) / 2);
     if (fonts) {
-      drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, hdrClassicCX, rowY + PADY + 5, HDR_S);
-      drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, hdrPlatCX, rowY + PADY + 5, HDR_S);
+      drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, Math.round(W * 0.34), rowY + 12, HDR_S);
+      drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, Math.round(W * 0.67), rowY + 12, HDR_S);
     }
+    const faceCY = rowY + 132;
+    const numY = rowY + 206;
+    const platY = rowY + 264;
     for (let i = 0; i < n; i++) {
       const { key, c, p } = diffs[i];
-      const fx = startX + i * (FACE + GAPX);
-      const fy = rowY + PADY + HDR_H;
-      const fcx = fx + FACE / 2;
-      if (faceCache[key]) ctx.drawImage(faceCache[key], fx, fy, FACE, FACE);
-      const numBaseY = Math.round(fy + FACE * 0.52);
+      const fcx = firstCX + i * COL_STEP;
+      const img = faceCache[key];
+      if (img) {
+        const s = Math.min(FACE / Math.max(1, img.width), FACE / Math.max(1, img.height));
+        const fw = Math.round(img.width * s);
+        const fh = Math.round(img.height * s);
+        ctx.drawImage(img, Math.round(fcx - fw / 2), Math.round(faceCY - fh / 2), fw, fh);
+      }
       if (fonts) {
-        drawBMText(ctx, fonts.gold, fmt(c), fcx, numBaseY, NUM_S);
-        drawBMText(ctx, fonts.orange, fmt(p), fcx, numBaseY + Math.round(80 * NUM_S) + 1, PNUM_S);
+        drawBMText(ctx, fonts.gold, fmt(c), fcx, numY, NUM_S);
+        drawBMText(ctx, fonts.orange, fmt(p), fcx, platY, PNUM_S);
       }
     }
   };
