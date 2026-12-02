@@ -595,11 +595,13 @@ const ask = (pool, input = {}, extra = {}) => askAi.ask({ userId: ANA, guildId: 
       assert.equal(result.chat.length, 1, `\`${text}\` asks the model (${result.said})`);
       assert.equal(result.replies.length, 1, `\`${text}\` is answered once`);
       const payload = result.replies[0].payload;
-      assert.match(payload.content, /^Paris\./, 'the answer is a plain text message');
-      assert.ok(payload.content.endsWith(t('en', 'utility.ask.footerLeft.other', { count: 9 })) || payload.content.endsWith(t('en', 'utility.ask.footerLeft.other', { count: askAi.limits().freeDaily - usedToday(ANA) })), `with its AI line: ${payload.content}`);
+      const renderedText = askAi.extractMessageText(payload);
+      assert.ok(renderedText.includes('Paris.'), 'the answer contains the model reply');
+      assert.ok(renderedText.endsWith(t('en', 'utility.ask.footerLeft.other', { count: 9 })) || renderedText.endsWith(t('en', 'utility.ask.footerLeft.other', { count: askAi.limits().freeDaily - usedToday(ANA) })), `with its AI line: ${renderedText}`);
       assert.deepEqual(payload.allowedMentions.parse, [], 'it pings nobody');
       assert.equal(payload.allowedMentions.repliedUser, false);
-      assert.ok(!payload.flags && !payload.components, 'text only');
+      assert.equal(payload.flags, MessageFlags.IsComponentsV2, 'Components V2 card');
+      assert.ok(Array.isArray(payload.components) && payload.components.length >= 2, 'has Components V2 blocks');
       assert.equal(result.replies[0].reference.messageId, result.message.id, 'as a reply to the message');
       assert.equal(result.chat[0].tag, 'ask', 'through the client of Groq with the tag of the feature');
     }
@@ -632,7 +634,7 @@ const ask = (pool, input = {}, extra = {}) => askAi.ask({ userId: ANA, guildId: 
     assert.equal(result.replies[0].payload.content, t('en', 'utility.ask.usage.unlimited'), 'Premium: unlimited');
     askAi.resetState();
     result = await typed('!ask a question for Premium');
-    assert.ok(!result.replies[0].payload.content.includes('left today'), 'and no count in the answer');
+    assert.ok(!askAi.extractMessageText(result.replies[0].payload).includes('left today'), 'and no count in the answer');
     premiumUsers.clear();
   }
 
@@ -671,7 +673,7 @@ const ask = (pool, input = {}, extra = {}) => askAi.ask({ userId: ANA, guildId: 
     let result = await typed('and of Spain?', { replyTo: answer });
     assert.equal(result.chat.length, 1, 'a plain reply of the member to the answer is a question');
     assert.deepEqual(result.chat[0].messages.slice(1).map((m) => `${m.role}:${m.content}`), ['user:what is the capital of France?', 'assistant:Paris.', 'user:and of Spain?'], 'with the conversation before it');
-    assert.match(result.replies[0].payload.content, /^Madrid\./);
+    assert.ok(askAi.extractMessageText(result.replies[0].payload).includes('Madrid.'));
     assert.equal(result.replies[0].reference.messageId, result.message.id, 'as a reply to the new message');
     assert.equal(usedToday(ANA), before + 1, 'it counts as one use, like any question');
     assert.deepEqual(result.replies[0].payload.allowedMentions.parse, []);
@@ -826,10 +828,11 @@ const ask = (pool, input = {}, extra = {}) => askAi.ask({ userId: ANA, guildId: 
     let result = await slash('ask');
     assert.deepEqual(result.calls.map((call) => call[0]), ['defer', 'edit'], 'it thinks (deferred) and then answers');
     assert.ok(!result.calls[0][1].flags && !ephemeral(result.calls[0][1]), 'the thinking message is public');
-    assert.ok(!result.calls[1][1].flags, 'and so is the answer');
-    assert.ok(result.calls[1][1].content.startsWith('Slash answer. @\u200Beveryone'), 'cleaned: @everyone is defused');
+    assert.ok(!ephemeral(result.calls[1][1]) && result.calls[1][1].flags === MessageFlags.IsComponentsV2, 'and so is the answer (public Components V2)');
+    const slashText = askAi.extractMessageText(result.calls[1][1]);
+    assert.ok(slashText.includes('Slash answer. @\u200Beveryone'), 'cleaned: @everyone is defused');
     assert.deepEqual(result.calls[1][1].allowedMentions.parse, [], 'it pings nobody');
-    assert.match(result.calls[1][1].content, /questions left today$/);
+    assert.match(slashText, /questions left today$/);
     assert.equal(usedToday(ANA), 1);
     result = await slash('usage');
     assert.equal(result.calls.length, 1); assert.ok(ephemeral(result.calls[0][1]), 'the count is private'); assert.match(result.calls[0][1].content, /\*\*9\*\* questions left today \(of 10\)/);

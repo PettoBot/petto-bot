@@ -3,7 +3,11 @@
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-const { gdEmoji, gdRankEmoji } = require('./emojis') as typeof import('./emojis');
+const { gdDiffEmoji, gdDiffEmojiObj, gdEmoji, gdRankEmoji } = require('./emojis') as typeof import('./emojis');
+const { registerCardFonts, canvasFont } = require('../../imgutils/cardFonts') as {
+  registerCardFonts(): void;
+  canvasFont(family: string, weight: number, size: number): string;
+};
 
 export const ENGINE_ID = 'GP1' as const;
 export const ENGINE_NAME = 'Geometry Petto' as const;
@@ -149,9 +153,9 @@ export function findCropBounds(
 /** Resolves GD rank trophy emoji via GP1 Rust WASM. */
 export function rankEmoji(rank: number): string {
   const r = Math.max(0, Math.trunc(Number(rank) || 0));
-  if (!r) return '🏅';
+  if (!r) return gdEmoji('unranked');
   const tier = wasmActive && wasmExports ? wasmExports.gp_rank_tier(r) : (r === 1 ? 0 : r <= 10 ? 1 : r <= 50 ? 2 : r <= 100 ? 3 : r <= 200 ? 4 : r <= 500 ? 5 : r <= 1000 ? 6 : r <= 5000 ? 7 : r <= 10000 ? 8 : r <= 50000 ? 9 : 10);
-  return tier === 255 ? '🏅' : gdRankEmoji(tier);
+  return tier === 255 ? gdEmoji('unranked') : gdRankEmoji(tier);
 }
 
 /** Resolves GD glow color (col2 unless near-black, else col1). */
@@ -376,6 +380,10 @@ function parseBoomlingsLevel(
   const likes = parseInt(kv['14'] ?? '0', 10) || 0;
   const gv = parseInt(kv['13'] ?? '22', 10) || 22;
 
+  const songIds = kv['52'] ? kv['52'].split(',').filter(Boolean) : [];
+  const sfxIds = kv['53'] ? kv['53'].split(',').filter(Boolean) : [];
+  const copiedID = parseInt(kv['30'] ?? '0', 10) || 0;
+
   return {
     id: kv['1'] || '',
     name: kv['2'] || 'Sin nombre',
@@ -401,10 +409,14 @@ function parseBoomlingsLevel(
     coins: parseInt(kv['37'] ?? '0', 10) || 0,
     verifiedCoins: kv['38'] === '1',
     objects: parseInt(kv['45'] ?? '0', 10) || 0,
+    copiedID,
+    twoPlayer: kv['31'] === '1',
     gameVersion: gv >= 20 ? `${(gv / 10).toFixed(1)}` : `1.${gv}`,
     songID: customSongId || officialIdx,
     songName: songInfo?.name || OFFICIAL_SONGS[officialIdx + 1] || 'Official Song',
     songAuthor: songInfo?.author || 'RobTop',
+    songCount: Math.max(1, songIds.length),
+    sfxCount: sfxIds.length,
   };
 }
 
@@ -475,16 +487,99 @@ export async function searchGDLevels(
   return parseBoomlingsLevelList(raw).slice(0, count);
 }
 
-export async function fetchDWE(kind: 'daily' | 'weekly' | 'event'): Promise<Record<string, any> | null> {
-  const levelCode = kind === 'daily' ? '-1' : kind === 'weekly' ? '-2' : '-3';
-  const raw = await boomlingsPost('downloadGJLevel22.php', { levelID: levelCode });
+export async function fetchDWE(kind: 'daily' | 'weekly' | 'event', index = 0): Promise<Record<string, any> | null> {
+  const safeIdx = Math.max(0, Math.trunc(index) || 0);
+  const page = Math.floor(safeIdx / 10);
+  const slot = safeIdx % 10;
+  const listType = kind === 'daily' ? '21' : kind === 'weekly' ? '22' : '23';
+  const [raw, dailyMeta] = await Promise.all([
+    boomlingsPost('getGJLevels21.php', { type: listType, page: String(page) }),
+    kind === 'event'
+      ? Promise.resolve(null)
+      : boomlingsPost('getGJDailyLevel.php', { type: kind === 'daily' ? '0' : '1' }),
+  ]);
   if (!raw) return null;
-  const kv = parseKv(raw.split('#')[0]);
-  const realId = kv['1'];
-  if (!realId) return null;
-  // Enrich with creator name & song info via getGJLevels21
-  const enriched = await searchGDLevels(realId, { count: 1 });
-  return enriched[0] ?? parseBoomlingsLevel(kv);
+  const levels = parseBoomlingsLevelList(raw);
+  const level = levels[slot];
+  if (!level) return null;
+  let dweNumber: number | null = null;
+  if (dailyMeta) {
+    const rawNum = parseInt(dailyMeta.split('|')[0] || '0', 10) || 0;
+    if (rawNum > 0) {
+      const latest = kind === 'weekly' && rawNum > 100000 ? rawNum - 100000 : rawNum;
+      dweNumber = Math.max(1, latest - safeIdx);
+    }
+  } else if (kind === 'event') {
+    const totalPart = raw.split('#')[3] || '';
+    const totalNum = parseInt(totalPart.split(':')[0] || '0', 10) || 0;
+    if (totalNum > 0) dweNumber = Math.max(1, totalNum - safeIdx);
+  }
+  return { ...level, dweNumber, dweKind: kind, dweIndex: safeIdx };
+}
+
+export async function fetchTopLeaderboard(stat: 'stars' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
+  const type = stat === 'cp' ? 'creators' : 'top';
+  const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
+  if (!raw) return [];
+  return raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
+}
+
+export async function fetchAccountCommentsPage(
+  accountId: string | number,
+  page = 0,
+): Promise<{ items: Array<{ text: string; likes: number; age: string }>; total: number }> {
+  const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+  if (!raw) return { items: [], total: 0 };
+  const [listPart = '', pagePart = ''] = raw.split('#');
+  const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+  const items = listPart.split('|').filter(Boolean).map((entry) => {
+    const kv = parseKv(entry, '~');
+    return {
+      text: decodeB64Url(kv['2'] || '').trim() || '(empty)',
+      likes: parseInt(kv['4'] ?? '0', 10) || 0,
+      age: kv['9'] || '',
+    };
+  });
+  return { items, total: Math.max(total, items.length) };
+}
+
+export async function fetchAccountComments(accountId: string | number, page = 0): Promise<Array<{ text: string; likes: number; age: string }>> {
+  const { items } = await fetchAccountCommentsPage(accountId, page);
+  return items.slice(0, 8);
+}
+
+export async function fetchLevelCommentsPage(
+  levelId: string | number,
+  page = 0,
+  mode = 0,
+): Promise<{ items: Array<{ author: string; text: string; likes: number; percent: number; age: string }>; total: number }> {
+  const raw = await boomlingsPost('getGJComments21.php', {
+    levelID: String(levelId),
+    page: String(Math.max(0, page)),
+    mode: String(mode),
+    count: '10',
+  });
+  if (!raw) return { items: [], total: 0 };
+  const [listPart = '', pagePart = ''] = raw.split('#');
+  const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+  const items = listPart.split('|').filter(Boolean).map((entry) => {
+    const [cmtPart = '', userPart = ''] = entry.split(':');
+    const ckv = parseKv(cmtPart, '~');
+    const ukv = parseKv(userPart, '~');
+    return {
+      author: ukv['1'] || 'Player',
+      text: decodeB64Url(ckv['2'] || '').trim() || '(empty)',
+      likes: parseInt(ckv['4'] ?? '0', 10) || 0,
+      percent: parseInt(ckv['10'] ?? '0', 10) || 0,
+      age: ckv['9'] || '',
+    };
+  });
+  return { items, total: Math.max(total, items.length) };
+}
+
+export async function fetchLevelComments(levelId: string | number, page = 0, mode = 1): Promise<Array<{ author: string; text: string; likes: number; percent: number; age: string }>> {
+  const { items } = await fetchLevelCommentsPage(levelId, page, mode);
+  return items.slice(0, 8);
 }
 
 export async function fetchGDLeaderboard(accountId: string | number, stat: 'stars' | 'moons' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
@@ -542,6 +637,32 @@ export function buildDiffIconUrl(level: Record<string, any>): string {
 
 // ─── UHD Icon Kit Renderer (gdicon.oat.zone + GP1 Rust WASM Tight Crop) ──────
 
+const iconCache = new Map<string, Buffer>();
+const ICON_CACHE_MAX = 250;
+
+async function fetchIconBufWithRetry(url: string): Promise<Buffer | null> {
+  const cached = iconCache.get(url);
+  if (cached) return cached;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { headers: ASSET_HEADERS, signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 64) {
+          if (iconCache.size >= ICON_CACHE_MAX) {
+            const firstKey = iconCache.keys().next().value;
+            if (firstKey) iconCache.delete(firstKey);
+          }
+          iconCache.set(url, buf);
+          return buf;
+        }
+      }
+    } catch {}
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+  }
+  return null;
+}
+
 /** Fetches a single UHD GD icon form and applies GP1 Rust WASM tight alpha cropping. */
 export async function renderIcon(
   form: string,
@@ -553,7 +674,7 @@ export async function renderIcon(
 ): Promise<any> {
   const glowParam = showGlow ? `&glow=1${colG != null ? `&color3=${colG}` : ''}` : '';
   const url = `https://gdicon.oat.zone/icon.png?type=${encodeURIComponent(form)}&value=${Math.max(1, iconNum || 1)}&color1=${col1}&color2=${col2}${glowParam}`;
-  const buf = await fetchBuf(url, 8000);
+  const buf = await fetchIconBufWithRetry(url);
   if (!buf) return null;
   const img = await loadImage(buf);
   const c = createCanvas(img.width, img.height);
@@ -577,34 +698,177 @@ export async function renderThumbIconBuffer(profile: Record<string, any>): Promi
   return iconCanvas ? iconCanvas.toBuffer('image/png') : null;
 }
 
-/** Renders a full horizontal UHD 9-Icon Kit PNG strip for a Boomlings profile. */
-export async function renderIconKitBuffer(profile: Record<string, any>): Promise<Buffer | null> {
+/** Renders both the cube thumbnail and full 9-Icon Kit PNG strip with concurrency=2 to avoid gdicon 502s. */
+export async function renderProfileIcons(profile: Record<string, any>): Promise<{ thumb: Buffer | null; kit: Buffer | null }> {
   const col1 = Number(profile.col1 ?? 0);
   const col2 = Number(profile.col2 ?? 3);
   const colG = profile.colG != null ? Number(profile.colG) : col2;
   const showGlow = Boolean(profile.glow);
-  const rendered = await Promise.all(
-    ICON_FORMS.map((form) =>
-      renderIcon(form, Number(profile[PROFILE_ICON_FIELD[form]] ?? 1), col1, col2, showGlow, colG).catch(() => null),
-    ),
-  );
-  const valid = rendered.filter(Boolean);
-  if (!valid.length) return null;
 
-  const pad = 14;
-  const gap = 14;
-  const cellH = 92;
-  const totalW = pad * 2 + valid.reduce((sum, img) => sum + Math.round((img.width / Math.max(1, img.height)) * cellH), 0) + gap * (valid.length - 1);
-  const totalH = cellH + pad * 2;
-  const strip = createCanvas(Math.max(100, totalW), totalH);
+  const rendered: Array<any> = new Array(ICON_FORMS.length).fill(null);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < ICON_FORMS.length) {
+      const idx = cursor++;
+      const form = ICON_FORMS[idx];
+      rendered[idx] = await renderIcon(form, Number(profile[PROFILE_ICON_FIELD[form]] ?? 1), col1, col2, showGlow, colG).catch(() => null);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+
+  const thumb = rendered[0] ? rendered[0].toBuffer('image/png') : null;
+  const valid = rendered.filter(Boolean);
+  if (!valid.length) return { thumb, kit: null };
+
+  const cellW = 112;
+  const cellH = 112;
+  const padX = 18;
+  const padY = 14;
+  const gap = 10;
+  const maxDraw = 92;
+  const totalW = padX * 2 + valid.length * cellW + (valid.length - 1) * gap;
+  const totalH = cellH + padY * 2;
+  const strip = createCanvas(totalW, totalH);
   const sctx = strip.getContext('2d');
-  let x = pad;
-  for (const img of valid) {
-    const w = Math.round((img.width / Math.max(1, img.height)) * cellH);
-    sctx.drawImage(img, x, pad, w, cellH);
-    x += w + gap;
+
+  for (let i = 0; i < valid.length; i++) {
+    const img = valid[i];
+    const scale = Math.min(maxDraw / Math.max(1, img.width), maxDraw / Math.max(1, img.height));
+    const dw = Math.round(img.width * scale);
+    const dh = Math.round(img.height * scale);
+    const cx = padX + i * (cellW + gap) + Math.round((cellW - dw) / 2);
+    const cy = padY + Math.round((cellH - dh) / 2);
+    sctx.drawImage(img, cx, cy, dw, dh);
   }
-  return strip.toBuffer('image/png');
+  return { thumb, kit: strip.toBuffer('image/png') };
+}
+
+/** Renders a full horizontal UHD 9-Icon Kit PNG strip for a Boomlings profile. */
+export async function renderIconKitBuffer(profile: Record<string, any>): Promise<Buffer | null> {
+  const { kit } = await renderProfileIcons(profile);
+  return kit;
+}
+
+/** Renders a compact 1000×260 songCard-style level banner: difficulty face on the left, level thumbnail + auto-fit text on the right. */
+export async function renderLevelBannerBuffer(level: Record<string, any>, thumbUrl: string): Promise<Buffer | null> {
+  if (!thumbUrl || thumbUrl.endsWith('noThumb.png')) return null;
+  const diffUrl = buildDiffIconUrl(level);
+  const [thumbBuf, diffBuf] = await Promise.all([fetchBuf(thumbUrl, 6000), fetchBuf(diffUrl, 6000)]);
+  if (!thumbBuf) return null;
+
+  registerCardFonts();
+  const [thumbImg, diffImg] = await Promise.all([
+    loadImage(thumbBuf).catch(() => null),
+    diffBuf ? loadImage(diffBuf).catch(() => null) : Promise.resolve(null),
+  ]);
+  if (!thumbImg) return null;
+
+  const W = 1000;
+  const H = 260;
+  const GAP = 28;
+  const RADIUS = 30;
+  const PAD = 36;
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+
+  const roundRect = (x: number, y: number, w: number, h: number, r: number) => {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  };
+
+  const drawCover = (img: any, x: number, y: number, w: number, h: number) => {
+    const scale = Math.max(w / Math.max(1, img.width), h / Math.max(1, img.height));
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  };
+
+  const drawBlurred = (img: any, x: number, y: number, w: number, h: number) => {
+    let source: any = img;
+    for (const sz of [24, 96]) {
+      const small = createCanvas(sz, Math.max(8, Math.round(sz * (h / w))));
+      const sctx = small.getContext('2d');
+      sctx.imageSmoothingQuality = 'high';
+      const scale = Math.max(small.width / Math.max(1, source.width), small.height / Math.max(1, source.height));
+      sctx.drawImage(source, (small.width - source.width * scale) / 2, (small.height - source.height * scale) / 2, source.width * scale, source.height * scale);
+      source = small;
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, x, y, w, h);
+  };
+
+  const fitText = (text: string, maxW: number): string => {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let cut = text;
+    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxW) cut = cut.slice(0, -1);
+    return `${cut.trimEnd()}…`;
+  };
+
+  // Left square (260×260): blurred thumb backdrop + crisp difficulty face centered
+  ctx.save();
+  roundRect(0, 0, H, H, RADIUS);
+  ctx.clip();
+  drawBlurred(thumbImg, 0, 0, H, H);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+  ctx.fillRect(0, 0, H, H);
+  if (diffImg) {
+    const maxFace = 208;
+    const s = Math.min(maxFace / Math.max(1, diffImg.width), maxFace / Math.max(1, diffImg.height));
+    const fw = Math.round(diffImg.width * s);
+    const fh = Math.round(diffImg.height * s);
+    ctx.drawImage(diffImg, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
+  }
+  ctx.restore();
+
+  // Right panoramic card (712×260): crisp level thumbnail with cover-fit + readable left gradient
+  const px = H + GAP;
+  const pw = W - px;
+  ctx.save();
+  roundRect(px, 0, pw, H, RADIUS);
+  ctx.clip();
+  ctx.imageSmoothingQuality = 'high';
+  drawCover(thumbImg, px, 0, pw, H);
+  const shade = ctx.createLinearGradient(px, 0, px + pw, 0);
+  shade.addColorStop(0, 'rgba(0, 0, 0, 0.80)');
+  shade.addColorStop(0.55, 'rgba(0, 0, 0, 0.44)');
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(px, 0, pw, H);
+  ctx.restore();
+
+  // Auto-fit title, creator, and difficulty/stars metadata
+  const tx = px + PAD;
+  const maxW = pw - PAD * 2;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const title = String(level.name || 'Level');
+  const subtitle = `by ${level.author || 'Unknown'}`;
+  const detailParts = [
+    level.difficulty || 'NA',
+    Number(level.stars ?? 0) > 0 ? `${level.stars}★` : null,
+    level.length || null,
+  ].filter(Boolean);
+  const lines = [title, subtitle, detailParts.join(' · ')];
+  const sizes = [52, 32, 24];
+  const weights = [800, 500, 400];
+  const colors = ['#ffffff', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0.72)'];
+  const heights = [62, 42, 34];
+  const totalH = heights.reduce((a, b) => a + b, 0);
+  let y = (H - totalH) / 2;
+  lines.forEach((line, idx) => {
+    ctx.font = canvasFont('Poppins', weights[idx], sizes[idx]);
+    ctx.fillStyle = colors[idx];
+    y += heights[idx];
+    ctx.fillText(fitText(line, maxW), tx, y - (heights[idx] - sizes[idx]) / 2 - 4);
+  });
+
+  return canvas.toBuffer('image/png');
 }
 
 // ─── Detailed Stats Image (1900×840 Rateon-style with GD Bitmap Fonts) ───────
@@ -743,7 +1007,7 @@ export async function renderDetailedStatsBuffer(profile: Record<string, any>): P
   return canvas.toBuffer('image/png');
 }
 
-export { gdEmoji };
+export { gdDiffEmoji, gdDiffEmojiObj, gdEmoji };
 export const isWasmActive = (): boolean => wasmActive;
 
 export const engineInfo = (): GpEngineInfo => ({

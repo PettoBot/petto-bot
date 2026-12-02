@@ -2,9 +2,11 @@
 // i18n-ignore-file: emoji registry for Geometry Petto (GP1) with real Petto Discord Application Emoji IDs.
 // Written in TypeScript: `npm run build:ts` compiles it over src/engines/gp/emojis.js.
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GD_RANK_TIERS = exports.GD_EMOJIS = void 0;
+exports.GD_RANK_TIERS = exports.GD_DIFF_EMOJIS = exports.GD_EMOJIS = void 0;
 exports.gdEmoji = gdEmoji;
 exports.gdRankEmoji = gdRankEmoji;
+exports.gdDiffEmojiObj = gdDiffEmojiObj;
+exports.gdDiffEmoji = gdDiffEmoji;
 exports.GD_EMOJIS = {
     star: { name: 'STAR', id: '1577556851086589983', fallback: '⭐' },
     moon: { name: 'MOON', id: '1577556852957253632', fallback: '🌙' },
@@ -37,12 +39,32 @@ exports.GD_EMOJIS = {
     top1: { name: 'top1', id: '1577556840382726184', fallback: '🥇' },
     top2: { name: 'top2_10', id: '1577556843939627099', fallback: '🥈' },
     top3: { name: 'top11_50', id: '1577556833139429397', fallback: '🥉' },
+    unranked: { name: 'top50001_infinito', id: '1577556845743181846', fallback: '🎗️' },
+    mod: { name: 'mod', id: '1577707620179902594', fallback: '🛡️' },
+    modelder: { name: 'modelder', id: '1577707616283664534', fallback: '👑' },
+    modleaderboard: { name: 'modleaderboard', id: '1577707618279882862', fallback: '🏆' },
+    levels: { name: 'levels', id: '1577708497250811975', fallback: '📁' },
+};
+exports.GD_DIFF_EMOJIS = {
+    Auto: { name: 'auto', id: '1577707637808824330' },
+    Easy: { name: 'easy', id: '1577707763856056330' },
+    Normal: { name: 'normal', id: '1577707765948879100' },
+    Hard: { name: 'hard', id: '1577707647329640498' },
+    Harder: { name: 'harder', id: '1577707644905333006' },
+    Insane: { name: 'insane', id: '1577707642376290354' },
+    'Easy Demon': { name: 'demoneasy', id: '1577707634411307159' },
+    'Medium Demon': { name: 'demonmedium', id: '1577707632297377912' },
+    'Hard Demon': { name: 'demonhard', id: '1577707629155979264' },
+    'Insane Demon': { name: 'demoninsane', id: '1577707626869821564' },
+    'Extreme Demon': { name: 'demonextreme', id: '1577707625062072391' },
+    NA: { name: 'unrated', id: '1577707614572384356' },
+    Unrated: { name: 'unrated', id: '1577707614572384356' },
 };
 exports.GD_RANK_TIERS = [
     { name: 'top1', id: '1577556840382726184', fallback: '🏆' },
     { name: 'top2_10', id: '1577556843939627099', fallback: '🥇' },
     { name: 'top11_50', id: '1577556833139429397', fallback: '🥈' },
-    { name: 'top51_100', id: '', fallback: '🥉' },
+    { name: 'top51_100', id: '1577556847513182282', fallback: '🥉' },
     { name: 'top101_200', id: '1577556842123501650', fallback: '🏅' },
     { name: 'top201_500', id: '1577556849518051451', fallback: '🏅' },
     { name: 'top501_1000', id: '1577556838516391977', fallback: '🏅' },
@@ -60,6 +82,13 @@ function gdEmoji(key) {
 function gdRankEmoji(tierIndex) {
     const tier = exports.GD_RANK_TIERS[tierIndex];
     if (!tier)
-        return '🏅';
+        return gdEmoji('unranked');
     return tier.id ? `<:${tier.name}:${tier.id}>` : tier.fallback;
+}
+function gdDiffEmojiObj(diff) {
+    return exports.GD_DIFF_EMOJIS[String(diff ?? '')] ?? exports.GD_DIFF_EMOJIS.NA;
+}
+function gdDiffEmoji(diff) {
+    const e = gdDiffEmojiObj(diff);
+    return `<:${e.name}:${e.id}>`;
 }

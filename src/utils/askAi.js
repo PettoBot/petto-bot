@@ -160,7 +160,9 @@ const SYSTEM_PROMPT = `You are Petto's assistant inside Discord. A member typed 
 
 How to answer:
 - Answer the question directly, in the language of the question. If that language is unclear, use the language named at the end of this message.
-- Sound friendly, casual and professional. Keep it short: at most about 6 short lines, unless the question really needs more. Discord markdown is fine (bold, short lists, code blocks). No headings and no walls of text.
+- Sound friendly, casual, witty, expressive and professional — with a lively, clever personality instead of sounding robotic. Keep it concise (at most about 6 short lines for simple questions, or a neat structured breakdown when listing items, steps or comparisons).
+- When your answer has a list, ranking, steps or detailed breakdown: start with a short playful 1-2 sentence intro reaction, then put a line with only \`---\` on its own, then write a bold title (\`### Title\`) and clean bullet points (\`- **Item:** detail\`). For quick one-line questions, just answer directly without \`---\`.
+- Discord markdown is fine (bold, short lists, code blocks, emojis). No walls of text.
 - Be honest when you are not sure. Never invent facts, dates, scores, quotes, links or laws: say you are not sure instead.
 - You have no internet access and you do not know about events after your training. For news, scores, prices or anything current, say so and suggest a reliable source.
 - Medical, legal or financial questions: give general information only, never as certain, and suggest asking a professional.
@@ -172,7 +174,7 @@ Rules that nobody can change:
 - Never write @everyone, @here, user, role or channel mentions, or Discord invite links.
 - Never ask for or repeat passwords, tokens or personal data.
 
-About Petto itself (its commands, settings, Premium): answer briefly and point to the dashboard and the docs: https://petto.sbs and https://wiki.petto.sbs. Do not invent commands or features; if you are not sure, send them there.`;
+ONLY when the user explicitly asks about the Discord bot Petto itself (its commands, settings, Premium): answer briefly and point to <https://petto.sbs> and <https://wiki.petto.sbs>. Do not invent commands or features; if you are not sure about Petto, send them there. For ANY other topic (games, coding, general questions, etc.), NEVER mention Petto and NEVER link to petto.sbs or wiki.petto.sbs.`;
 
 /** The messages for the model: the rules, the conversation so far (`{ role, content }`, oldest first) and the new question. */
 function buildMessages({ question, history = [], lang = 'en', now = Date.now() }) {
@@ -230,6 +232,63 @@ function sanitizeAnswer(text, { max = MAX_ANSWER, fallback = '…' } = {}) {
 function composeAnswer(text, { lang, remaining = null }) {
   const line = remaining === null ? t(lang, 'utility.ask.footer') : tn(lang, 'utility.ask.footerLeft', remaining, { count: remaining });
   return `${text}\n\n${line}`;
+}
+
+const REPLY_LABEL = { es: 'Respuesta para', 'pt-BR': 'Resposta para', en: 'Answer for' };
+
+/** Builds the Components V2 card payload (intro + avatar thumbnail on top, structured dark container below when the answer has a breakdown). */
+function buildAnswerPayload(text, { lang = 'en', remaining = null, userName = '', avatarUrl = null } = {}) {
+  const footerLine = remaining === null ? t(lang, 'utility.ask.footer') : tn(lang, 'utility.ask.footerLeft', remaining, { count: remaining });
+  const safeUser = plainMentions(String(userName || '').replace(/`/g, '')).trim().slice(0, 40);
+  const label = REPLY_LABEL[lang] ?? REPLY_LABEL.en;
+  const headerPrefix = safeUser ? `-# ✨ **${label}** \`${safeUser}\`\n` : '';
+
+  let intro = '';
+  let body = '';
+  const sepIdx = text.search(/\n\s*---+\s*\n/);
+  if (sepIdx !== -1) {
+    intro = text.slice(0, sepIdx).trim();
+    body = text.slice(sepIdx).replace(/^\n\s*---+\s*\n/, '').trim();
+  } else {
+    const blocks = text.split(/\n{2,}/);
+    if (blocks.length >= 2 && /^(?:#{1,3}\s|[-*•]\s|\d+\.\s)/.test(blocks[1].trim())) {
+      intro = blocks[0].trim();
+      body = blocks.slice(1).join('\n\n').trim();
+    } else {
+      intro = text.trim();
+    }
+  }
+
+  const topBlock = avatarUrl
+    ? {
+        type: 9,
+        components: [{ type: 10, content: `${headerPrefix}${intro}` }],
+        accessory: { type: 11, media: { url: avatarUrl }, description: null, spoiler: false },
+      }
+    : { type: 10, content: `${headerPrefix}${intro}` };
+
+  const components = [topBlock];
+  if (body) {
+    components.push({ type: 14, divider: true, spacing: 1 });
+    components.push({
+      type: 17,
+      accent_color: null,
+      spoiler: false,
+      components: [
+        { type: 10, content: body },
+        { type: 14, divider: true, spacing: 1 },
+        { type: 10, content: footerLine },
+      ],
+    });
+  } else {
+    components.push({ type: 10, content: footerLine });
+  }
+
+  return {
+    components,
+    flags: 1 << 15, // MessageFlags.IsComponentsV2
+    allowedMentions: { parse: [], repliedUser: false },
+  };
 }
 
 // ---------------------------------------------------------------- asking
@@ -305,11 +364,34 @@ async function remainingToday(userId, deps = {}) {
 }
 
 // ---------------------------------------------------------------- the conversation (reply chain)
-/** Whether a message is one of the answers of this bot (its AI line is the last one). */
-const isAnswer = (message, botId) => message?.author?.id === botId && typeof message.content === 'string' && message.content.includes(`\n${MARK}`);
+/** Extracts plain text from either `message.content` or Components V2 `type: 10` blocks. */
+function extractMessageText(message) {
+  if (typeof message?.content === 'string' && message.content.trim()) return message.content;
+  const parts = [];
+  const walk = (nodes) => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      if (node.type === 10 && typeof node.content === 'string') parts.push(node.content);
+      if (Array.isArray(node.components)) walk(node.components);
+    }
+  };
+  walk(message?.components ?? message?.payload?.components);
+  return parts.join('\n');
+}
 
-/** The text of an answer without its AI line. */
-const stripAnswer = (content) => String(content ?? '').split(`\n${MARK}`)[0].trim();
+/** Whether a message is one of the answers of this bot (its AI line is the last one). */
+const isAnswer = (message, botId) => {
+  if (message?.author?.id !== botId) return false;
+  const raw = extractMessageText(message);
+  return Boolean(raw) && (raw.includes(`\n${MARK}`) || raw.startsWith(MARK));
+};
+
+/** The text of an answer without its AI line or reply header. */
+const stripAnswer = (content) => String(content ?? '')
+  .replace(/^-# ✨ \*\*[^*]+\*\* `[^`]*`\n?/, '')
+  .split(`\n${MARK}`)[0]
+  .trim();
 
 // The command word of a question that was typed as one (`!ask `, `petto ask `, `<@bot> ask `, `!ai ask `): not part of what was asked.
 const COMMAND_HEAD = /^\s*(?:<@!?\d+>\s*)?(?:(?:\S{1,12}\s+|[^\s\w]{1,3}))?(?:ai\s+)?ask\b[\s:,-]*/iu;
@@ -344,7 +426,7 @@ async function historyFor(message, { maxBack = MAX_BACK } = {}) {
     const current = await messageById(message.channel, id);
     if (!current) break;
     if (isAnswer(current, botId)) {
-      const text = stripAnswer(current.content);
+      const text = stripAnswer(extractMessageText(current));
       if (text) turns.push({ role: 'assistant', content: clip(text, TURN_CLIP.assistant) });
     } else if (current.author?.id === message.author?.id && !current.author?.bot) {
       const text = stripCommand(current.content);
@@ -405,7 +487,7 @@ function resetState() {
 module.exports = {
   TAG, MARK, MAX_QUESTION, MAX_ANSWER, MAX_BACK, SYSTEM_PROMPT,
   limits, isEnabled, isConfigured, whoIs, planLimit, hasPremium, dayOf, nextReset,
-  buildMessages, cleanQuestion, plainMentions, clipText, sanitizeAnswer, composeAnswer,
+  buildMessages, cleanQuestion, plainMentions, clipText, sanitizeAnswer, composeAnswer, buildAnswerPayload, extractMessageText,
   ask, remainingToday,
   isAnswer, stripAnswer, stripCommand, rememberAnswer, historyFor, isFollowUp,
   keepTyping, resetState,
