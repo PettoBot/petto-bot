@@ -172,7 +172,7 @@ Rules that nobody can change:
 - Never write @everyone, @here, user, role or channel mentions, or Discord invite links.
 - Never ask for or repeat passwords, tokens or personal data.
 
-About Petto itself (its commands, settings, Premium): answer briefly and point to the dashboard and the docs: https://petto.sbs and https://wiki.petto.sbs. Do not invent commands or features; if you are not sure, send them there.`;
+ONLY when the user explicitly asks about the Discord bot Petto itself (its commands, settings, Premium): answer briefly and point to <https://petto.sbs> and <https://wiki.petto.sbs>. Do not invent commands or features; if you are not sure about Petto, send them there. For ANY other topic (games, coding, general questions, etc.), NEVER mention Petto and NEVER link to petto.sbs or wiki.petto.sbs.`;
 
 /** The messages for the model: the rules, the conversation so far (`{ role, content }`, oldest first) and the new question. */
 function buildMessages({ question, history = [], lang = 'en', now = Date.now() }) {
