@@ -50,8 +50,11 @@ function matchesRating(level, rating) {
     return true;
 }
 // ─── Shared Rateon-style Payload Builders ────────────────────────────────────
-function buildLevelCard(level, lang, extra = {}) {
+async function buildLevelCard(level, lang, extra = {}) {
     const diffUrl = gp.buildDiffIconUrl(level);
+    const bannerBuf = extra.thumbUrl && !extra.thumbUrl.endsWith('noThumb.png')
+        ? await gp.renderLevelBannerBuffer(level, extra.thumbUrl).catch(() => null)
+        : null;
     const tier = level.mythic ? '🔮 **Mythic** · ' : level.legendary ? '💫 **Legendary** · ' : level.epic ? '✨ **Epic** · ' : level.featured ? `${em('star')} **Featured** · ` : '';
     const stars = Number(level.stars ?? 0) > 0 ? `${em('star')} **${level.stars}**  ` : '';
     const dl = formatNumber(lang, Number(level.downloads ?? 0));
@@ -96,21 +99,22 @@ function buildLevelCard(level, lang, extra = {}) {
             accessory: { type: 2, style: 5, url: `https://www.newgrounds.com/audio/listen/${songIdNum}`, label: 'Download' },
         } : {}),
     };
-    const inner = [
-        {
+    const inner = [];
+    const files = [];
+    if (bannerBuf) {
+        files.push(new discord_js_1.AttachmentBuilder(bannerBuf, { name: 'level_banner.png' }));
+        inner.push({ type: 12, items: [{ media: { url: 'attachment://level_banner.png' }, description: null, spoiler: false }] });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+        inner.push({ type: 10, content: headerParts.join('\n') });
+    }
+    else {
+        inner.push({
             type: 9,
             accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false },
             components: [{ type: 10, content: headerParts.join('\n') }],
-        },
-        { type: 14, divider: true, spacing: 2 },
-        { type: 10, content: detailLines.join('\n') },
-        { type: 14, divider: true, spacing: 2 },
-        isNewgrounds ? songSection : songSection.components[0],
-    ];
-    if (extra.thumbUrl && !extra.thumbUrl.endsWith('noThumb.png')) {
-        inner.push({ type: 14, divider: true, spacing: 2 });
-        inner.push({ type: 12, items: [{ media: { url: extra.thumbUrl }, description: null, spoiler: false }] });
+        });
     }
+    inner.push({ type: 14, divider: true, spacing: 2 }, { type: 10, content: detailLines.join('\n') }, { type: 14, divider: true, spacing: 2 }, isNewgrounds ? songSection : songSection.components[0]);
     const buttons = [];
     if (extra.dweKind) {
         const idx = Math.max(0, extra.dweIndex ?? 0);
@@ -155,6 +159,7 @@ function buildLevelCard(level, lang, extra = {}) {
             { type: 17, accent_color: null, spoiler: false, components: inner },
             ...(buttons.length ? [{ type: 1, components: buttons }] : []),
         ],
+        files,
         flags: discord_js_1.MessageFlags.IsComponentsV2,
         allowedMentions: { parse: [] },
     };
@@ -587,7 +592,7 @@ async function execute(interaction) {
             gp.fetchThumbUrl(level.id),
             level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
         ]);
-        await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
+        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
         return;
     }
     if (sub === 'level-by') {
@@ -620,7 +625,7 @@ async function execute(interaction) {
                 ? `${em('weekly')} Weekly${numTag}`
                 : `${em('event')} Event${numTag}`;
         const thumbUrl = await gp.fetchThumbUrl(level.id);
-        await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
+        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
     }
 }
 // ─── Interactive Button & Select Handlers ────────────────────────────────────
@@ -639,7 +644,7 @@ async function handleGdButton(interaction) {
         const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
         const badgeTitle = kind === 'daily' ? `${em('daily')} Daily${numTag}` : kind === 'weekly' ? `${em('weekly')} Weekly${numTag}` : `${em('event')} Event${numTag}`;
         const thumbUrl = await gp.fetchThumbUrl(level.id);
-        await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
+        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
         return;
     }
     if (action === 'top') {
@@ -781,6 +786,6 @@ async function handleGdSelect(interaction) {
             gp.fetchThumbUrl(level.id),
             level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
         ]);
-        await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
+        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
     }
 }

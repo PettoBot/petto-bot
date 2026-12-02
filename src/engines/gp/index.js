@@ -22,6 +22,7 @@ exports.renderIcon = renderIcon;
 exports.renderThumbIconBuffer = renderThumbIconBuffer;
 exports.renderProfileIcons = renderProfileIcons;
 exports.renderIconKitBuffer = renderIconKitBuffer;
+exports.renderLevelBannerBuffer = renderLevelBannerBuffer;
 exports.renderDetailedStatsBuffer = renderDetailedStatsBuffer;
 // i18n-ignore-file: Geometry Petto 1 (GP1) engine — loads gp_core.wasm and handles GD APIs & UHD icon rendering.
 // Written in TypeScript: `npm run build:ts` compiles it over src/engines/gp/index.js, which is what the bot loads.
@@ -32,6 +33,7 @@ const { gdDiffEmoji, gdDiffEmojiObj, gdEmoji, gdRankEmoji } = require('./emojis'
 exports.gdDiffEmoji = gdDiffEmoji;
 exports.gdDiffEmojiObj = gdDiffEmojiObj;
 exports.gdEmoji = gdEmoji;
+const { registerCardFonts, canvasFont } = require('../../imgutils/cardFonts');
 exports.ENGINE_ID = 'GP1';
 exports.ENGINE_NAME = 'Geometry Petto';
 exports.ENGINE_VERSION = 1;
@@ -720,6 +722,122 @@ async function renderProfileIcons(profile) {
 async function renderIconKitBuffer(profile) {
     const { kit } = await renderProfileIcons(profile);
     return kit;
+}
+/** Renders a compact 1000×260 songCard-style level banner: difficulty face on the left, level thumbnail + auto-fit text on the right. */
+async function renderLevelBannerBuffer(level, thumbUrl) {
+    if (!thumbUrl || thumbUrl.endsWith('noThumb.png'))
+        return null;
+    const diffUrl = buildDiffIconUrl(level);
+    const [thumbBuf, diffBuf] = await Promise.all([fetchBuf(thumbUrl, 6000), fetchBuf(diffUrl, 6000)]);
+    if (!thumbBuf)
+        return null;
+    registerCardFonts();
+    const [thumbImg, diffImg] = await Promise.all([
+        loadImage(thumbBuf).catch(() => null),
+        diffBuf ? loadImage(diffBuf).catch(() => null) : Promise.resolve(null),
+    ]);
+    if (!thumbImg)
+        return null;
+    const W = 1000;
+    const H = 260;
+    const GAP = 28;
+    const RADIUS = 30;
+    const PAD = 36;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
+    const roundRect = (x, y, w, h, r) => {
+        const rr = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rr);
+        ctx.arcTo(x + w, y + h, x, y + h, rr);
+        ctx.arcTo(x, y + h, x, y, rr);
+        ctx.arcTo(x, y, x + w, y, rr);
+        ctx.closePath();
+    };
+    const drawCover = (img, x, y, w, h) => {
+        const scale = Math.max(w / Math.max(1, img.width), h / Math.max(1, img.height));
+        const dw = img.width * scale;
+        const dh = img.height * scale;
+        ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    };
+    const drawBlurred = (img, x, y, w, h) => {
+        let source = img;
+        for (const sz of [24, 96]) {
+            const small = createCanvas(sz, Math.max(8, Math.round(sz * (h / w))));
+            const sctx = small.getContext('2d');
+            sctx.imageSmoothingQuality = 'high';
+            const scale = Math.max(small.width / Math.max(1, source.width), small.height / Math.max(1, source.height));
+            sctx.drawImage(source, (small.width - source.width * scale) / 2, (small.height - source.height * scale) / 2, source.width * scale, source.height * scale);
+            source = small;
+        }
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(source, x, y, w, h);
+    };
+    const fitText = (text, maxW) => {
+        if (ctx.measureText(text).width <= maxW)
+            return text;
+        let cut = text;
+        while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxW)
+            cut = cut.slice(0, -1);
+        return `${cut.trimEnd()}…`;
+    };
+    // Left square (260×260): blurred thumb backdrop + crisp difficulty face centered
+    ctx.save();
+    roundRect(0, 0, H, H, RADIUS);
+    ctx.clip();
+    drawBlurred(thumbImg, 0, 0, H, H);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.fillRect(0, 0, H, H);
+    if (diffImg) {
+        const maxFace = 208;
+        const s = Math.min(maxFace / Math.max(1, diffImg.width), maxFace / Math.max(1, diffImg.height));
+        const fw = Math.round(diffImg.width * s);
+        const fh = Math.round(diffImg.height * s);
+        ctx.drawImage(diffImg, Math.round((H - fw) / 2), Math.round((H - fh) / 2), fw, fh);
+    }
+    ctx.restore();
+    // Right panoramic card (712×260): crisp level thumbnail with cover-fit + readable left gradient
+    const px = H + GAP;
+    const pw = W - px;
+    ctx.save();
+    roundRect(px, 0, pw, H, RADIUS);
+    ctx.clip();
+    ctx.imageSmoothingQuality = 'high';
+    drawCover(thumbImg, px, 0, pw, H);
+    const shade = ctx.createLinearGradient(px, 0, px + pw, 0);
+    shade.addColorStop(0, 'rgba(0, 0, 0, 0.80)');
+    shade.addColorStop(0.55, 'rgba(0, 0, 0, 0.44)');
+    shade.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(px, 0, pw, H);
+    ctx.restore();
+    // Auto-fit title, creator, and difficulty/stars metadata
+    const tx = px + PAD;
+    const maxW = pw - PAD * 2;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const title = String(level.name || 'Level');
+    const subtitle = `by ${level.author || 'Unknown'}`;
+    const detailParts = [
+        level.difficulty || 'NA',
+        Number(level.stars ?? 0) > 0 ? `${level.stars}★` : null,
+        level.length || null,
+    ].filter(Boolean);
+    const lines = [title, subtitle, detailParts.join(' · ')];
+    const sizes = [52, 32, 24];
+    const weights = [800, 500, 400];
+    const colors = ['#ffffff', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0.72)'];
+    const heights = [62, 42, 34];
+    const totalH = heights.reduce((a, b) => a + b, 0);
+    let y = (H - totalH) / 2;
+    lines.forEach((line, idx) => {
+        ctx.font = canvasFont('Poppins', weights[idx], sizes[idx]);
+        ctx.fillStyle = colors[idx];
+        y += heights[idx];
+        ctx.fillText(fitText(line, maxW), tx, y - (heights[idx] - sizes[idx]) / 2 - 4);
+    });
+    return canvas.toBuffer('image/png');
 }
 let bmFontsCache = null;
 function parseFnt(text) {

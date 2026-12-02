@@ -47,7 +47,7 @@ function matchesRating(level: Record<string, any>, rating: string | null): boole
 
 // ─── Shared Rateon-style Payload Builders ────────────────────────────────────
 
-function buildLevelCard(
+async function buildLevelCard(
   level: Record<string, any>,
   lang: string,
   extra: {
@@ -60,6 +60,9 @@ function buildLevelCard(
   } = {},
 ) {
   const diffUrl = gp.buildDiffIconUrl(level);
+  const bannerBuf = extra.thumbUrl && !extra.thumbUrl.endsWith('noThumb.png')
+    ? await gp.renderLevelBannerBuffer(level, extra.thumbUrl).catch(() => null)
+    : null;
   const tier = level.mythic ? '🔮 **Mythic** · ' : level.legendary ? '💫 **Legendary** · ' : level.epic ? '✨ **Epic** · ' : level.featured ? `${em('star')} **Featured** · ` : '';
   const stars = Number(level.stars ?? 0) > 0 ? `${em('star')} **${level.stars}**  ` : '';
   const dl = formatNumber(lang, Number(level.downloads ?? 0));
@@ -111,21 +114,26 @@ function buildLevelCard(
     } : {}),
   };
 
-  const inner: any[] = [
-    {
+  const inner: any[] = [];
+  const files: AttachmentBuilder[] = [];
+  if (bannerBuf) {
+    files.push(new AttachmentBuilder(bannerBuf, { name: 'level_banner.png' }));
+    inner.push({ type: 12, items: [{ media: { url: 'attachment://level_banner.png' }, description: null, spoiler: false }] });
+    inner.push({ type: 14, divider: true, spacing: 1 });
+    inner.push({ type: 10, content: headerParts.join('\n') });
+  } else {
+    inner.push({
       type: 9,
       accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false },
       components: [{ type: 10, content: headerParts.join('\n') }],
-    },
+    });
+  }
+  inner.push(
     { type: 14, divider: true, spacing: 2 },
     { type: 10, content: detailLines.join('\n') },
     { type: 14, divider: true, spacing: 2 },
     isNewgrounds ? songSection : songSection.components[0],
-  ];
-  if (extra.thumbUrl && !extra.thumbUrl.endsWith('noThumb.png')) {
-    inner.push({ type: 14, divider: true, spacing: 2 });
-    inner.push({ type: 12, items: [{ media: { url: extra.thumbUrl }, description: null, spoiler: false }] });
-  }
+  );
 
   const buttons: any[] = [];
   if (extra.dweKind) {
@@ -172,6 +180,7 @@ function buildLevelCard(
       { type: 17, accent_color: null, spoiler: false, components: inner },
       ...(buttons.length ? [{ type: 1, components: buttons }] : []),
     ],
+    files,
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as const },
   };
@@ -688,7 +697,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       gp.fetchThumbUrl(level.id),
       level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
     ]);
-    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
+    await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
     return;
   }
 
@@ -725,7 +734,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         ? `${em('weekly')} Weekly${numTag}`
         : `${em('event')} Event${numTag}`;
     const thumbUrl = await gp.fetchThumbUrl(level.id);
-    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
+    await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
   }
 }
 
@@ -746,7 +755,7 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
     const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
     const badgeTitle = kind === 'daily' ? `${em('daily')} Daily${numTag}` : kind === 'weekly' ? `${em('weekly')} Weekly${numTag}` : `${em('event')} Event${numTag}`;
     const thumbUrl = await gp.fetchThumbUrl(level.id);
-    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
+    await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
     return;
   }
 
@@ -893,6 +902,6 @@ export async function handleGdSelect(interaction: StringSelectMenuInteraction): 
       gp.fetchThumbUrl(level.id),
       level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
     ]);
-    await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
+    await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
   }
 }
