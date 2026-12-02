@@ -1,14 +1,16 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.data = exports.guildScoped = exports.registerSlash = exports.GD_BTN_PREFIX = void 0;
+exports.data = exports.guildScoped = exports.registerSlash = exports.GD_SEL_PREFIX = exports.GD_BTN_PREFIX = void 0;
 exports.execute = execute;
 exports.handleGdButton = handleGdButton;
+exports.handleGdSelect = handleGdSelect;
 // i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
 const discord_js_1 = require("discord.js");
 const gp = require('../../engines/gp');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
+exports.GD_SEL_PREFIX = 'gd_sel:';
 const em = gp.gdEmoji;
 function btnEmoji(key) {
     const raw = em(key);
@@ -16,6 +18,21 @@ function btnEmoji(key) {
     if (m)
         return { name: m[1], id: m[2] };
     return raw ? { name: raw } : undefined;
+}
+function padStat(n) {
+    return String(Number(n || 0).toLocaleString('en-US')).padStart(7);
+}
+function fmtCompact(n) {
+    const v = Number(n || 0);
+    const abs = Math.abs(v);
+    if (abs >= 1_000_000)
+        return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`.padStart(7);
+    if (abs >= 1_000)
+        return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K`.padStart(7);
+    return String(v).padStart(7);
+}
+function statPair(e1Key, val1, e2Key, val2) {
+    return `${em(e1Key)} \`${padStat(val1)}\`  ${em(e2Key)} \`${padStat(val2)}\``;
 }
 function matchesRating(level, rating) {
     if (!rating)
@@ -32,6 +49,7 @@ function matchesRating(level, rating) {
         return Boolean(level.demon);
     return true;
 }
+// ─── Shared Rateon-style Payload Builders ────────────────────────────────────
 function buildLevelCard(level, lang, extra = {}) {
     const diffUrl = gp.buildDiffIconUrl(level);
     const tier = level.mythic ? '🔮 **Mythic** · ' : level.legendary ? '💫 **Legendary** · ' : level.epic ? '✨ **Epic** · ' : level.featured ? `${em('star')} **Featured** · ` : '';
@@ -40,15 +58,8 @@ function buildLevelCard(level, lang, extra = {}) {
     const rawLikes = Number(level.likes ?? 0);
     const likeEmoji = rawLikes < 0 ? em('dislike') : em('like');
     const likes = formatNumber(lang, rawLikes);
-    const song = level.songName ? `\n${em('music')} **${level.songName}** — ${level.songAuthor || 'Unknown'}${extra.detailed && level.songID ? ` (\`${level.songID}\`)` : ''}` : '';
-    const aredl = extra.aredlRank != null ? `\n${em('demon')} **#${extra.aredlRank} AREDL** ([aredl.net](https://aredl.net/list/${level.id}))` : '';
-    const desc = level.description && level.description !== '(No description provided)' ? `\n> ${String(level.description).slice(0, 240)}` : '';
-    const detailLine = extra.detailed
-        ? `\n${em('info')} Objetos: **${formatNumber(lang, Number(level.objects ?? 0))}** · Versión: **${level.gameVersion || '?'}** · Orbs: **${formatNumber(lang, Number(level.orbs ?? 0))}**`
-        : '';
-    const headerParts = [
-        `### __${level.name}__ by ${level.author || 'Unknown'}`,
-    ];
+    const aredl = extra.aredlRank != null ? `${em('demon')} **#${extra.aredlRank} AREDL** ([aredl.net](https://aredl.net/list/${level.id}))` : '';
+    const headerParts = [`### __${level.name}__ by ${level.author || 'Unknown'}`];
     if (level.description && level.description !== '(Sin descripción)' && level.description !== '(No description provided)') {
         headerParts.push(`**Description:** ${String(level.description).slice(0, 240)}`, '');
     }
@@ -60,7 +71,7 @@ function buildLevelCard(level, lang, extra = {}) {
         headerParts.push(`${tier}${stars}${level.difficulty || 'NA'}${Number(level.coins ?? 0) > 0 ? ` · ${em('usercoin')} ${level.coins}` : ''}`);
     }
     if (aredl)
-        headerParts.push(aredl.trim());
+        headerParts.push(aredl);
     const detailLines = [
         `**Level ID:** ${level.id}`,
         Number(level.objects ?? 0) > 0 ? `**Objects:** ${formatNumber(lang, Number(level.objects))}` : null,
@@ -106,7 +117,6 @@ function buildLevelCard(level, lang, extra = {}) {
         const kindLabel = extra.dweKind === 'daily' ? 'Daily' : extra.dweKind === 'weekly' ? 'Weekly' : 'Event';
         const num = Number(level.dweNumber ?? 0);
         const prevLabel = num > 1 ? `${kindLabel} #${num - 1}` : `Prev ${kindLabel}`;
-        const nextLabel = num > 0 ? `${kindLabel} #${num + 1}` : `Next ${kindLabel}`;
         buttons.push({
             type: 2, style: 2,
             custom_id: `${exports.GD_BTN_PREFIX}dwe:${extra.dweKind}:${idx + 1}`,
@@ -124,7 +134,7 @@ function buildLevelCard(level, lang, extra = {}) {
     }
     buttons.push({
         type: 2, style: 2,
-        custom_id: `${exports.GD_BTN_PREFIX}lcmt:${level.id}:${String(level.name || '').slice(0, 32)}`,
+        custom_id: `${exports.GD_BTN_PREFIX}lcmt:${level.id}:0:0:${String(level.name || '').slice(0, 24)}`,
         label: 'Comments',
         emoji: btnEmoji('comments'),
     });
@@ -149,6 +159,271 @@ function buildLevelCard(level, lang, extra = {}) {
         allowedMentions: { parse: [] },
     };
 }
+async function buildProfilePayload(profile, detailed = false) {
+    const [{ thumb: thumbBuf, kit: iconBuf }, statsBuf] = await Promise.all([
+        gp.renderProfileIcons(profile).catch(() => ({ thumb: null, kit: null })),
+        detailed ? gp.renderDetailedStatsBuffer(profile).catch(() => null) : Promise.resolve(null),
+    ]);
+    const files = [];
+    if (thumbBuf)
+        files.push(new discord_js_1.AttachmentBuilder(thumbBuf, { name: 'thumb.png' }));
+    if (iconBuf)
+        files.push(new discord_js_1.AttachmentBuilder(iconBuf, { name: 'icons.png' }));
+    if (statsBuf)
+        files.push(new discord_js_1.AttachmentBuilder(statsBuf, { name: 'detailed.png' }));
+    const modBadge = profile.moderator === 2 ? '👑 ' : profile.moderator === 1 ? '🛡️ ' : '';
+    const rank = Number(profile.rank ?? 0);
+    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
+    const statsLines = [
+        statPair('star', profile.stars, 'moon', profile.moons),
+        statPair('coin', profile.coins, 'usercoin', profile.userCoins),
+        statPair('diamond', profile.diamonds, 'demon', profile.demons),
+        `${em('cp')} \`${padStat(profile.cp)}\`  ${gp.rankEmoji(rank)} \`${rankVal.padStart(7)}\``,
+    ];
+    if (statsBuf) {
+        statsLines.push(statPair('daily', profile.classicLevelsCompleted?.daily || 0, 'weekly', profile.classicDemonsCompleted?.weekly || 0));
+    }
+    const header = `### ${modBadge}${profile.username}'s Profile\n\n${statsLines.join('\n')}`;
+    const socials = [];
+    if (profile.youtube)
+        socials.push(`${em('youtube')} [**YouTube**](<https://youtube.com/channel/${profile.youtube}>)`);
+    if (profile.twitter)
+        socials.push(`${em('twitter')} [**Twitter**](<https://twitter.com/${profile.twitter}>)`);
+    if (profile.twitch)
+        socials.push(`${em('twitch')} [**Twitch**](<https://twitch.tv/${profile.twitch}>)`);
+    const historyLabel = { all: 'Public', friends: 'Friends Only', off: 'Private' };
+    const msgLabel = { all: 'Enabled', friends: 'Friends Only', off: 'Disabled' };
+    const infoLines = [
+        `${em('info')} **Account ID:** ${profile.accountID ?? '?'}`,
+        `${em('player')} **Player ID:** ${profile.playerID ?? '?'}`,
+        `${em('comments')} **Comment History:** ${historyLabel[profile.commentHistory] ?? profile.commentHistory ?? 'Public'}`,
+        `${em('friends')} **Friend Requests:** ${profile.friendRequests ? 'Enabled' : 'Disabled'}`,
+        `${em('message')} **Private Messages:** ${msgLabel[profile.messages] ?? profile.messages ?? 'Enabled'}`,
+    ];
+    const infoBlock = [socials.length ? socials.join('　 ') : null, infoLines.join('\n')].filter(Boolean).join('\n\n');
+    const inner = [
+        thumbBuf
+            ? { type: 9, accessory: { type: 11, media: { url: 'attachment://thumb.png' }, description: null, spoiler: false }, components: [{ type: 10, content: header }] }
+            : { type: 10, content: header },
+        { type: 14, divider: true, spacing: 2 },
+    ];
+    if (statsBuf) {
+        inner.push({ type: 12, items: [{ media: { url: 'attachment://detailed.png' }, description: null, spoiler: false }] });
+        inner.push({ type: 14, divider: true, spacing: 2 });
+    }
+    inner.push({ type: 10, content: infoBlock });
+    if (iconBuf) {
+        inner.push({ type: 14, divider: true, spacing: 2 });
+        inner.push({ type: 12, items: [{ media: { url: 'attachment://icons.png' }, description: null, spoiler: false }] });
+    }
+    const profileButtons = [];
+    if (profile.playerID) {
+        profileButtons.push({
+            type: 2, style: 2,
+            custom_id: `${exports.GD_BTN_PREFIX}lvls:${profile.playerID}:0:${String(profile.username).slice(0, 28)}`,
+            label: 'Levels',
+            emoji: btnEmoji('star'),
+        });
+    }
+    if (profile.accountID) {
+        profileButtons.push({
+            type: 2, style: 2,
+            custom_id: `${exports.GD_BTN_PREFIX}acmt:${profile.accountID}:0:${String(profile.username).slice(0, 28)}`,
+            label: 'Comments',
+            emoji: btnEmoji('comments'),
+        });
+        if (!statsBuf) {
+            profileButtons.push({
+                type: 2, style: 2,
+                custom_id: `${exports.GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 28)}`,
+                label: 'Detailed Stats',
+                emoji: btnEmoji('demon'),
+            });
+        }
+    }
+    return {
+        components: [
+            { type: 17, accent_color: null, spoiler: false, components: inner },
+            ...(profileButtons.length ? [{ type: 1, components: profileButtons }] : []),
+        ],
+        files,
+        flags: discord_js_1.MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
+    };
+}
+function buildLevelByPayload(levels, creatorName, playerId, page, hasMore) {
+    const inner = [
+        { type: 10, content: `Levels by **${creatorName}**` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const lv of levels.slice(0, 5)) {
+        const diffUrl = gp.buildDiffIconUrl(lv);
+        const likeEm = Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like');
+        const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
+        const content = [
+            `### **__${lv.name}__** by ${lv.author || creatorName}`,
+            `${em('info')} ID: ${lv.id}`,
+            `${em('download')} \`${fmtCompact(lv.downloads)}\`  ${likeEm} \`${fmtCompact(lv.likes)}\``,
+            `${em('clock')} ${lv.length || '?'}`,
+            song,
+        ].filter(Boolean).join('\n');
+        inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    inner.push({ type: 10, content: `Page ${page + 1} · Use the buttons below to navigate.` });
+    const selectOpts = levels.slice(0, 5).map((lv) => ({
+        label: String(lv.name || 'Level').slice(0, 100),
+        value: String(lv.id),
+        description: `${lv.difficulty || 'NA'}${Number(lv.stars ?? 0) > 0 ? ` · ${lv.stars}★` : ''} · ID ${lv.id}`.slice(0, 100),
+    }));
+    const safeUser = creatorName.slice(0, 28);
+    const components = [{ type: 17, accent_color: null, spoiler: false, components: inner }];
+    if (selectOpts.length) {
+        components.push({
+            type: 1,
+            components: [{ type: 3, custom_id: `${exports.GD_SEL_PREFIX}lvl`, placeholder: 'Select a level...', min_values: 1, max_values: 1, options: selectOpts }],
+        });
+    }
+    components.push({
+        type: 1,
+        components: [
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lvls:${playerId}:${Math.max(0, page - 1)}:${safeUser}`, label: '◀', disabled: page === 0 },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}prof:${safeUser}`, label: 'Profile', emoji: btnEmoji('player') },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lvls:${playerId}:${page + 1}:${safeUser}`, label: '▶', disabled: !hasMore },
+        ],
+    });
+    return { components, flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+async function buildTop100Payload(rows, stat, page) {
+    const PER_PAGE = 3;
+    const totalPages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(totalPages - 1, page));
+    const slice = rows.slice(safePage * PER_PAGE, safePage * PER_PAGE + PER_PAGE);
+    const thumbs = await Promise.all(slice.map((p) => gp.renderThumbIconBuffer(p).catch(() => null)));
+    const files = [];
+    const inner = [
+        { type: 10, content: `### ${stat === 'cp' ? em('cp') : em('star')} Top 100 Leaderboard${stat === 'cp' ? ' — Creators' : ''}` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    slice.forEach((p, i) => {
+        const rank = Number(p.rank || safePage * PER_PAGE + i + 1);
+        const thumb = thumbs[i];
+        const fname = `top_${i}.png`;
+        if (thumb)
+            files.push(new discord_js_1.AttachmentBuilder(thumb, { name: fname }));
+        const block = [
+            `### ${gp.rankEmoji(rank)} ${p.username}`,
+            statPair('star', p.stars, 'moon', p.moons),
+            statPair('coin', p.coins, 'usercoin', p.userCoins),
+            statPair('demon', p.demons, 'cp', p.cp),
+        ].join('\n');
+        inner.push(thumb
+            ? { type: 9, components: [{ type: 10, content: block }], accessory: { type: 11, media: { url: `attachment://${fname}` }, description: null, spoiler: false } }
+            : { type: 10, content: block });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+    });
+    inner.push({ type: 10, content: `Page ${safePage + 1}/${totalPages} · Use the buttons below to navigate.` });
+    const selectOpts = slice.map((p) => ({
+        label: String(p.username).slice(0, 100),
+        value: String(p.username).slice(0, 100),
+    }));
+    const components = [{ type: 17, accent_color: null, spoiler: false, components: inner }];
+    if (selectOpts.length) {
+        components.push({
+            type: 1,
+            components: [{ type: 3, custom_id: `${exports.GD_SEL_PREFIX}prof`, placeholder: 'Open a profile...', min_values: 1, max_values: 1, options: selectOpts }],
+        });
+    }
+    components.push({
+        type: 1,
+        components: [
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}top:${stat}:${Math.max(0, safePage - 1)}`, label: '◀', disabled: safePage === 0 },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}top:${stat}:${Math.min(totalPages - 1, safePage + 1)}`, label: '▶', disabled: safePage >= totalPages - 1 },
+        ],
+    });
+    return { components, files, flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+function buildLevelCommentsPayload(levelId, levelName, items, total, page, mode) {
+    const PER_PAGE = 5;
+    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    const slice = items.slice(0, PER_PAGE);
+    const inner = [
+        { type: 10, content: `### ${em('comments')} __${levelName || `Level ${levelId}`}__ - Comments` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const c of slice) {
+        const likeEm = c.likes < 0 ? em('dislike') : em('like');
+        const pct = c.percent > 0 ? ` (${c.percent}%)` : '';
+        const ageStr = c.age ? `  ·  ${c.age} ago` : '';
+        inner.push({
+            type: 10,
+            content: `**${c.author}**${pct}\n${c.text.slice(0, 220)}\n${likeEm} \`${String(c.likes).padStart(6)}\`${ageStr}`,
+        });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    inner.push({ type: 10, content: `Page ${page + 1}/${totalPages} · Use the buttons below to navigate.` });
+    const authors = [...new Set(slice.map((c) => c.author).filter((a) => a && a !== 'Player'))];
+    const safeName = levelName.slice(0, 24);
+    const components = [{ type: 17, accent_color: null, spoiler: false, components: inner }];
+    if (authors.length) {
+        components.push({
+            type: 1,
+            components: [{
+                    type: 3,
+                    custom_id: `${exports.GD_SEL_PREFIX}prof`,
+                    placeholder: 'Open a profile...',
+                    min_values: 1,
+                    max_values: 1,
+                    options: authors.slice(0, 5).map((a) => ({ label: a.slice(0, 100), value: a.slice(0, 100) })),
+                }],
+        });
+    }
+    const nextMode = mode === 1 ? 0 : 1;
+    components.push({
+        type: 1,
+        components: [
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:${Math.max(0, page - 1)}:${mode}:${safeName}`, label: '◀', disabled: page === 0 },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:0:${nextMode}:${safeName}`, label: mode === 1 ? 'Recent' : 'Top', emoji: btnEmoji(mode === 1 ? 'clock' : 'like') },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lcmt:${levelId}:${page + 1}:${mode}:${safeName}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
+        ],
+    });
+    return { components, flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+function buildAccountCommentsPayload(accountId, username, items, total, page) {
+    const PER_PAGE = 5;
+    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    const slice = items.slice(0, PER_PAGE);
+    const inner = [
+        { type: 10, content: `### ${em('comments')} ${username} - Comments` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const c of slice) {
+        const likeEm = c.likes < 0 ? em('dislike') : em('like');
+        const ageStr = c.age ? `  ·  ${c.age} ago` : '';
+        inner.push({
+            type: 10,
+            content: `**${username}**\n${c.text.slice(0, 240)}\n${likeEm} \`${String(c.likes).padStart(6)}\`${ageStr}`,
+        });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    inner.push({ type: 10, content: `Page ${page + 1}/${totalPages} · Use the buttons below to navigate.` });
+    const safeUser = username.slice(0, 28);
+    return {
+        components: [
+            { type: 17, accent_color: null, spoiler: false, components: inner },
+            {
+                type: 1,
+                components: [
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}acmt:${accountId}:${Math.max(0, page - 1)}:${safeUser}`, label: '◀', disabled: page === 0 },
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}acmt:${accountId}:${page + 1}:${safeUser}`, label: '▶', disabled: page >= totalPages - 1 || slice.length < PER_PAGE },
+                ],
+            },
+        ],
+        flags: discord_js_1.MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
+    };
+}
+// ─── Slash Command Definition ────────────────────────────────────────────────
 exports.registerSlash = true;
 exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder()
@@ -165,6 +440,12 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .setDescription('Leaderboard stat')
     .setRequired(false)
     .addChoices({ name: 'Stars', value: 'stars' }, { name: 'Moons', value: 'moons' }, { name: 'Creator Points', value: 'cp' })))
+    .addSubcommand((sub) => sub.setName('top-100')
+    .setDescription('Show the Top 100 global Geometry Dash leaderboard')
+    .addStringOption((opt) => opt.setName('stat')
+    .setDescription('Leaderboard stat')
+    .setRequired(false)
+    .addChoices({ name: 'Stars', value: 'stars' }, { name: 'Creator Points', value: 'cp' })))
     .addSubcommand((sub) => sub.setName('search')
     .setDescription('Search a Geometry Dash level by name or ID')
     .addStringOption((opt) => opt.setName('query').setDescription('Level name or ID').setRequired(true).setMaxLength(80))
@@ -187,12 +468,6 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .setRequired(true)
     .addChoices({ name: 'Daily', value: 'daily' }, { name: 'Weekly Demon', value: 'weekly' }, { name: 'Event', value: 'event' }))
     .addBooleanOption((opt) => opt.setName('detailed').setDescription('Show extra level info').setRequired(false)));
-function padStat(n) {
-    return String(Number(n || 0).toLocaleString('en-US')).padStart(7);
-}
-function statPair(e1Key, val1, e2Key, val2) {
-    return `${em(e1Key)} \`${padStat(val1)}\`  ${em(e2Key)} \`${padStat(val2)}\``;
-}
 async function execute(interaction) {
     await interaction.deferReply();
     const lang = await languageOf(interaction);
@@ -205,103 +480,17 @@ async function execute(interaction) {
             await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${username}\`.` });
             return;
         }
-        const [{ thumb: thumbBuf, kit: iconBuf }, statsBuf] = await Promise.all([
-            gp.renderProfileIcons(profile).catch(() => ({ thumb: null, kit: null })),
-            detailed ? gp.renderDetailedStatsBuffer(profile).catch(() => null) : Promise.resolve(null),
-        ]);
-        const files = [];
-        if (thumbBuf)
-            files.push(new discord_js_1.AttachmentBuilder(thumbBuf, { name: 'thumb.png' }));
-        if (iconBuf)
-            files.push(new discord_js_1.AttachmentBuilder(iconBuf, { name: 'icons.png' }));
-        if (statsBuf)
-            files.push(new discord_js_1.AttachmentBuilder(statsBuf, { name: 'detailed.png' }));
-        const modBadge = profile.moderator === 2 ? '👑 ' : profile.moderator === 1 ? '🛡️ ' : '';
-        const rank = Number(profile.rank ?? 0);
-        const rankE = gp.rankEmoji(rank);
-        const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
-        const statsLines = [
-            statPair('star', profile.stars, 'moon', profile.moons),
-            statPair('coin', profile.coins, 'usercoin', profile.userCoins),
-            statPair('diamond', profile.diamonds, 'demon', profile.demons),
-            `${em('cp')} \`${padStat(profile.cp)}\`  ${rankE} \`${rankVal.padStart(7)}\``,
-        ];
-        if (statsBuf) {
-            const dailyCount = profile.classicLevelsCompleted?.daily || 0;
-            const weeklyCount = profile.classicDemonsCompleted?.weekly || 0;
-            statsLines.push(statPair('daily', dailyCount, 'weekly', weeklyCount));
+        await interaction.editReply(await buildProfilePayload(profile, detailed));
+        return;
+    }
+    if (sub === 'top-100') {
+        const stat = (interaction.options.getString('stat') ?? 'stars');
+        const rows = await gp.fetchTopLeaderboard(stat);
+        if (!rows.length) {
+            await interaction.editReply({ content: 'No se pudo obtener el Top 100 global.' });
+            return;
         }
-        const header = `### ${modBadge}${profile.username}'s Profile\n\n${statsLines.join('\n')}`;
-        const socials = [];
-        if (profile.youtube)
-            socials.push(`${em('youtube')} [**YouTube**](<https://youtube.com/channel/${profile.youtube}>)`);
-        if (profile.twitter)
-            socials.push(`${em('twitter')} [**Twitter**](<https://twitter.com/${profile.twitter}>)`);
-        if (profile.twitch)
-            socials.push(`${em('twitch')} [**Twitch**](<https://twitch.tv/${profile.twitch}>)`);
-        const historyLabel = { all: 'Public', friends: 'Friends Only', off: 'Private' };
-        const msgLabel = { all: 'Enabled', friends: 'Friends Only', off: 'Disabled' };
-        const infoLines = [
-            `${em('info')} **Account ID:** ${profile.accountID ?? '?'}`,
-            `${em('player')} **Player ID:** ${profile.playerID ?? '?'}`,
-            `${em('comments')} **Comment History:** ${historyLabel[profile.commentHistory] ?? profile.commentHistory ?? 'Public'}`,
-            `${em('friends')} **Friend Requests:** ${profile.friendRequests ? 'Enabled' : 'Disabled'}`,
-            `${em('message')} **Private Messages:** ${msgLabel[profile.messages] ?? profile.messages ?? 'Enabled'}`,
-        ];
-        const infoBlock = [socials.length ? socials.join('　 ') : null, infoLines.join('\n')].filter(Boolean).join('\n\n');
-        const inner = [
-            thumbBuf
-                ? {
-                    type: 9,
-                    accessory: { type: 11, media: { url: 'attachment://thumb.png' }, description: null, spoiler: false },
-                    components: [{ type: 10, content: header }],
-                }
-                : { type: 10, content: header },
-            { type: 14, divider: true, spacing: 2 },
-        ];
-        if (statsBuf) {
-            inner.push({ type: 12, items: [{ media: { url: 'attachment://detailed.png' }, description: null, spoiler: false }] });
-            inner.push({ type: 14, divider: true, spacing: 2 });
-        }
-        inner.push({ type: 10, content: infoBlock });
-        if (iconBuf) {
-            inner.push({ type: 14, divider: true, spacing: 2 });
-            inner.push({ type: 12, items: [{ media: { url: 'attachment://icons.png' }, description: null, spoiler: false }] });
-        }
-        const profileButtons = [];
-        if (profile.playerID) {
-            profileButtons.push({
-                type: 2, style: 2,
-                custom_id: `${exports.GD_BTN_PREFIX}levels:${profile.playerID}:${String(profile.username).slice(0, 32)}`,
-                label: 'Levels',
-                emoji: btnEmoji('star'),
-            });
-        }
-        if (profile.accountID) {
-            profileButtons.push({
-                type: 2, style: 2,
-                custom_id: `${exports.GD_BTN_PREFIX}acmt:${profile.accountID}:${String(profile.username).slice(0, 32)}`,
-                label: 'Comments',
-                emoji: btnEmoji('comments'),
-            });
-            if (!statsBuf) {
-                profileButtons.push({
-                    type: 2, style: 2,
-                    custom_id: `${exports.GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 32)}`,
-                    label: 'Detailed Stats',
-                    emoji: btnEmoji('demon'),
-                });
-            }
-        }
-        await interaction.editReply({
-            components: [
-                { type: 17, accent_color: null, spoiler: false, components: inner },
-                ...(profileButtons.length ? [{ type: 1, components: profileButtons }] : []),
-            ],
-            files,
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(await buildTop100Payload(rows, stat, 0));
         return;
     }
     if (sub === 'global') {
@@ -331,11 +520,11 @@ async function execute(interaction) {
         const below = idx >= 0 ? board.slice(idx + 1, idx + 6) : board.slice(0, 5);
         const targetRank = Number(profile.rank ?? (idx >= 0 ? board[idx].rank : 0) ?? 0);
         const inner = [
-            { type: 10, content: `### ${statMeta.icon} Global Leaderboard — ${statMeta.name}` },
+            { type: 10, content: `### ${statMeta.icon} Global Leaderboard` },
             { type: 14, divider: true, spacing: 1 },
         ];
         if (above.length) {
-            inner.push({ type: 10, content: above.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** — ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
+            inner.push({ type: 10, content: above.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** - ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
             inner.push({ type: 14, divider: true, spacing: 1 });
         }
         const rankLine = targetRank > 0
@@ -343,19 +532,34 @@ async function execute(interaction) {
             : `### 🏅 ${profile.username}`;
         const targetText = [
             rankLine,
-            `${em('star')} **${fmt(profile.stars)}** ${em('moon')} **${fmt(profile.moons)}**`,
-            `${em('diamond')} **${fmt(profile.diamonds)}** ${em('usercoin')} **${fmt(profile.userCoins)}**`,
+            statPair('star', profile.stars, 'moon', profile.moons),
+            statPair('coin', profile.coins, 'usercoin', profile.userCoins),
+            statPair('demon', profile.demons, 'cp', profile.cp),
         ].join('\n');
         inner.push(thumbBuf
             ? { type: 9, components: [{ type: 10, content: targetText }], accessory: { type: 11, media: { url: 'attachment://gdicon.png' }, description: null, spoiler: false } }
             : { type: 10, content: targetText });
         if (below.length) {
             inner.push({ type: 14, divider: true, spacing: 1 });
-            inner.push({ type: 10, content: below.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** — ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
+            inner.push({ type: 10, content: below.map((p) => `${fmt(p.rank ?? '?')}. **${p.username}** - ${fmt(statMeta.val(p))} ${statMeta.icon}`).join('\n') });
         }
+        const names = [...new Set([profile.username, ...above.map((p) => p.username), ...below.map((p) => p.username)].filter(Boolean))];
         const files = thumbBuf ? [new discord_js_1.AttachmentBuilder(thumbBuf, { name: 'gdicon.png' })] : [];
         await interaction.editReply({
-            components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+            components: [
+                { type: 17, accent_color: null, spoiler: false, components: inner },
+                ...(names.length ? [{
+                        type: 1,
+                        components: [{
+                                type: 3,
+                                custom_id: `${exports.GD_SEL_PREFIX}prof`,
+                                placeholder: 'Open a profile...',
+                                min_values: 1,
+                                max_values: 1,
+                                options: names.slice(0, 10).map((n) => ({ label: String(n).slice(0, 100), value: String(n).slice(0, 100) })),
+                            }],
+                    }] : []),
+            ],
             files,
             flags: discord_js_1.MessageFlags.IsComponentsV2,
             allowedMentions: { parse: [] },
@@ -384,42 +588,20 @@ async function execute(interaction) {
         const rating = interaction.options.getString('rating');
         const profile = await gp.fetchGDProfile(username);
         const raw = profile?.playerID
-            ? await gp.searchGDLevels(username, { playerId: String(profile.playerID), count: 10 })
-            : await gp.searchGDLevels(username, { creator: true, count: 10 });
-        const levels = raw.filter((lv) => matchesRating(lv, rating)).slice(0, 5);
-        if (!levels.length) {
+            ? await gp.searchGDLevels(username, { playerId: String(profile.playerID), count: 10, page: 0 })
+            : await gp.searchGDLevels(username, { creator: true, count: 10, page: 0 });
+        const filtered = raw.filter((lv) => matchesRating(lv, rating));
+        if (!filtered.length) {
             await interaction.editReply({ content: `No se encontraron niveles creados por \`${username}\`.` });
             return;
         }
-        const fmt = (n) => Number(n || 0).toLocaleString('en-US');
-        const inner = [
-            { type: 10, content: `Niveles de **${profile?.username ?? username}**` },
-            { type: 14, divider: true, spacing: 1 },
-        ];
-        for (const lv of levels) {
-            const diffUrl = gp.buildDiffIconUrl(lv);
-            const starStr = Number(lv.stars ?? 0) > 0 ? ` · ${em('star')} **${lv.stars}**` : '';
-            const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
-            const content = [
-                `### **__${lv.name}__** by ${lv.author || profile?.username || username}`,
-                `${em('info')} ID: ${lv.id}${starStr} · ${lv.difficulty || 'NA'}`,
-                `${em('download')} \`${fmt(lv.downloads)}\`  ${Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like')} \`${fmt(lv.likes)}\`  ${em('clock')} ${lv.length || '?'}`,
-                song,
-            ].filter(Boolean).join('\n');
-            inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
-            inner.push({ type: 14, divider: true, spacing: 1 });
-        }
-        await interaction.editReply({
-            components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(buildLevelByPayload(filtered.slice(0, 5), profile?.username ?? username, String(profile?.playerID ?? ''), 0, filtered.length > 5 || raw.length >= 10));
         return;
     }
     if (sub === 'dwe') {
         const kind = interaction.options.getString('type', true);
         const detailed = interaction.options.getBoolean('detailed') ?? false;
-        const level = await gp.fetchDWE(kind);
+        const level = await gp.fetchDWE(kind, 0);
         if (!level) {
             await interaction.editReply({ content: 'No se pudo obtener el nivel actual desde los servidores de Geometry Dash.' });
             return;
@@ -434,114 +616,101 @@ async function execute(interaction) {
         await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, detailed, dweKind: kind, dweIndex: 0 }));
     }
 }
+// ─── Interactive Button & Select Handlers ────────────────────────────────────
 async function handleGdButton(interaction) {
     const raw = interaction.customId.slice(exports.GD_BTN_PREFIX.length);
-    const [action, arg1 = '', arg2 = ''] = raw.split(':');
+    const parts = raw.split(':');
+    const action = parts[0];
     const lang = await languageOf(interaction);
     if (action === 'dwe') {
-        const kind = (arg1 === 'weekly' || arg1 === 'event' ? arg1 : 'daily');
-        const index = Math.max(0, parseInt(arg2, 10) || 0);
+        const kind = (parts[1] === 'weekly' || parts[1] === 'event' ? parts[1] : 'daily');
+        const index = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
         await interaction.deferUpdate();
         const level = await gp.fetchDWE(kind, index);
         if (!level)
             return;
         const numTag = level.dweNumber ? ` #${level.dweNumber}` : '';
-        const badgeTitle = kind === 'daily'
-            ? `${em('daily')} Daily${numTag}`
-            : kind === 'weekly'
-                ? `${em('weekly')} Weekly${numTag}`
-                : `${em('event')} Event${numTag}`;
+        const badgeTitle = kind === 'daily' ? `${em('daily')} Daily${numTag}` : kind === 'weekly' ? `${em('weekly')} Weekly${numTag}` : `${em('event')} Event${numTag}`;
         const thumbUrl = await gp.fetchThumbUrl(level.id);
         await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, badgeTitle, dweKind: kind, dweIndex: index }));
         return;
     }
-    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
-    if (action === 'levels') {
-        const levels = await gp.searchGDLevels(arg2 || arg1, { playerId: arg1, count: 5 });
-        if (!levels.length) {
-            await interaction.editReply({ content: `No se encontraron niveles creados por **${arg2 || arg1}**.` });
+    if (action === 'top') {
+        const stat = (parts[1] === 'cp' ? 'cp' : 'stars');
+        const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+        await interaction.deferUpdate();
+        const rows = await gp.fetchTopLeaderboard(stat);
+        if (!rows.length)
             return;
-        }
-        const fmt = (n) => Number(n || 0).toLocaleString('en-US');
-        const inner = [
-            { type: 10, content: `Niveles de **${arg2 || arg1}**` },
-            { type: 14, divider: true, spacing: 1 },
-        ];
-        for (const lv of levels) {
-            const diffUrl = gp.buildDiffIconUrl(lv);
-            const starStr = Number(lv.stars ?? 0) > 0 ? ` · ${em('star')} **${lv.stars}**` : '';
-            const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
-            const content = [
-                `### **__${lv.name}__** by ${lv.author || arg2 || '?'}`,
-                `${em('info')} ID: ${lv.id}${starStr} · ${lv.difficulty || 'NA'}`,
-                `${em('download')} \`${fmt(lv.downloads)}\`  ${Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like')} \`${fmt(lv.likes)}\`  ${em('clock')} ${lv.length || '?'}`,
-                song,
-            ].filter(Boolean).join('\n');
-            inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
-            inner.push({ type: 14, divider: true, spacing: 1 });
-        }
-        await interaction.editReply({
-            components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(await buildTop100Payload(rows, stat, page));
         return;
     }
-    if (action === 'acmt') {
-        const comments = await gp.fetchAccountComments(arg1, 0);
-        if (!comments.length) {
-            await interaction.editReply({ content: `No hay comentarios públicos en el perfil de **${arg2 || arg1}**.` });
+    if (action === 'lvls') {
+        const playerId = parts[1] || '';
+        const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+        const uname = parts.slice(3).join(':') || playerId;
+        const isPagination = interaction.message?.components?.some((r) => JSON.stringify(r).includes(`${exports.GD_BTN_PREFIX}lvls:${playerId}:`));
+        if (isPagination && page > 0)
+            await interaction.deferUpdate();
+        else
+            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+        const apiPage = Math.floor((page * 5) / 10);
+        const offset = (page * 5) % 10;
+        const rawLevels = await gp.searchGDLevels(uname, { playerId, count: 10, page: apiPage });
+        const slice = rawLevels.slice(offset, offset + 5);
+        if (!slice.length) {
+            await interaction.editReply({ content: `No se encontraron más niveles de **${uname}**.` });
             return;
         }
-        const lines = comments.map((c) => {
-            const likeEm = c.likes < 0 ? em('dislike') : em('like');
-            return `> ${c.text.slice(0, 220)}\n-# ${likeEm} ${c.likes}${c.age ? ` · ${c.age} ago` : ''}`;
-        });
-        await interaction.editReply({
-            components: [{
-                    type: 17,
-                    accent_color: null,
-                    spoiler: false,
-                    components: [
-                        { type: 10, content: `### ${em('comments')} Profile Comments — ${arg2 || arg1}` },
-                        { type: 14, divider: true, spacing: 1 },
-                        { type: 10, content: lines.join('\n\n') },
-                    ],
-                }],
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        const hasMore = rawLevels.length > offset + 5 || rawLevels.length >= 10;
+        await interaction.editReply(buildLevelByPayload(slice, uname, playerId, page, hasMore));
         return;
     }
     if (action === 'lcmt') {
-        const comments = await gp.fetchLevelComments(arg1, 0, 1);
-        if (!comments.length) {
-            await interaction.editReply({ content: `No se encontraron comentarios para **${arg2 || arg1}**.` });
+        const levelId = parts[1] || '';
+        const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+        const mode = parseInt(parts[3] || '0', 10) === 1 ? 1 : 0;
+        const levelName = parts.slice(4).join(':') || `Level ${levelId}`;
+        const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
+        if (alreadyComments)
+            await interaction.deferUpdate();
+        else
+            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+        const apiPage = Math.floor((page * 5) / 10);
+        const offset = (page * 5) % 10;
+        const { items, total } = await gp.fetchLevelCommentsPage(levelId, apiPage, mode);
+        const slice = items.slice(offset, offset + 5);
+        if (!slice.length) {
+            await interaction.editReply({ content: `No se encontraron comentarios para **${levelName}**.` });
             return;
         }
-        const lines = comments.map((c) => {
-            const likeEm = c.likes < 0 ? em('dislike') : em('like');
-            const pct = c.percent > 0 ? ` (${c.percent}%)` : '';
-            return `**${c.author}**${pct}\n> ${c.text.slice(0, 200)}\n-# ${likeEm} ${c.likes}${c.age ? ` · ${c.age} ago` : ''}`;
-        });
-        await interaction.editReply({
-            components: [{
-                    type: 17,
-                    accent_color: null,
-                    spoiler: false,
-                    components: [
-                        { type: 10, content: `### ${em('comments')} Top Comments — ${arg2 || arg1}` },
-                        { type: 14, divider: true, spacing: 1 },
-                        { type: 10, content: lines.join('\n\n') },
-                    ],
-                }],
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(buildLevelCommentsPayload(levelId, levelName, slice, total, page, mode));
         return;
     }
+    if (action === 'acmt') {
+        const accountId = parts[1] || '';
+        const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+        const uname = parts.slice(3).join(':') || accountId;
+        const alreadyComments = JSON.stringify(interaction.message?.components || []).includes('- Comments');
+        if (alreadyComments)
+            await interaction.deferUpdate();
+        else
+            await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+        const apiPage = Math.floor((page * 5) / 10);
+        const offset = (page * 5) % 10;
+        const { items, total } = await gp.fetchAccountCommentsPage(accountId, apiPage);
+        const slice = items.slice(offset, offset + 5);
+        if (!slice.length) {
+            await interaction.editReply({ content: `No hay comentarios públicos en el perfil de **${uname}**.` });
+            return;
+        }
+        await interaction.editReply(buildAccountCommentsPayload(accountId, uname, slice, total, page));
+        return;
+    }
+    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
     if (action === 'stats') {
-        const profile = await gp.fetchGDProfile(arg1);
+        const accountId = parts[1] || '';
+        const profile = await gp.fetchGDProfile(accountId);
         if (!profile) {
             await interaction.editReply({ content: 'No se pudieron cargar las estadísticas detalladas.' });
             return;
@@ -569,41 +738,42 @@ async function handleGdButton(interaction) {
         return;
     }
     if (action === 'prof') {
-        const profile = await gp.fetchGDProfile(arg1);
+        const target = parts.slice(1).join(':');
+        const profile = await gp.fetchGDProfile(target);
         if (!profile) {
-            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${arg1}\`.` });
+            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${target}\`.` });
             return;
         }
-        const { thumb: thumbBuf, kit: iconBuf } = await gp.renderProfileIcons(profile).catch(() => ({ thumb: null, kit: null }));
-        const files = [];
-        if (thumbBuf)
-            files.push(new discord_js_1.AttachmentBuilder(thumbBuf, { name: 'thumb.png' }));
-        if (iconBuf)
-            files.push(new discord_js_1.AttachmentBuilder(iconBuf, { name: 'icons.png' }));
-        const rank = Number(profile.rank ?? 0);
-        const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
-        const header = `### ${profile.username}'s Profile\n\n${[
-            statPair('star', profile.stars, 'moon', profile.moons),
-            statPair('coin', profile.coins, 'usercoin', profile.userCoins),
-            statPair('diamond', profile.diamonds, 'demon', profile.demons),
-            `${em('cp')} \`${padStat(profile.cp)}\`  ${gp.rankEmoji(rank)} \`${rankVal.padStart(7)}\``,
-        ].join('\n')}`;
-        const inner = [
-            thumbBuf
-                ? { type: 9, accessory: { type: 11, media: { url: 'attachment://thumb.png' }, description: null, spoiler: false }, components: [{ type: 10, content: header }] }
-                : { type: 10, content: header },
-            { type: 14, divider: true, spacing: 2 },
-            { type: 10, content: `${em('info')} **Account ID:** ${profile.accountID ?? '?'}\n${em('player')} **Player ID:** ${profile.playerID ?? '?'}` },
-        ];
-        if (iconBuf) {
-            inner.push({ type: 14, divider: true, spacing: 2 });
-            inner.push({ type: 12, items: [{ media: { url: 'attachment://icons.png' }, description: null, spoiler: false }] });
+        await interaction.editReply(await buildProfilePayload(profile, false));
+    }
+}
+async function handleGdSelect(interaction) {
+    const kind = interaction.customId.slice(exports.GD_SEL_PREFIX.length);
+    const picked = interaction.values[0];
+    if (!picked)
+        return;
+    const lang = await languageOf(interaction);
+    await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+    if (kind === 'prof') {
+        const profile = await gp.fetchGDProfile(picked);
+        if (!profile) {
+            await interaction.editReply({ content: `No se encontró el perfil de Geometry Dash \`${picked}\`.` });
+            return;
         }
-        await interaction.editReply({
-            components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
-            files,
-            flags: discord_js_1.MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [] },
-        });
+        await interaction.editReply(await buildProfilePayload(profile, false));
+        return;
+    }
+    if (kind === 'lvl') {
+        const levels = await gp.searchGDLevels(picked, { count: 1 });
+        const level = levels[0];
+        if (!level) {
+            await interaction.editReply({ content: `No se encontró el nivel \`${picked}\`.` });
+            return;
+        }
+        const [thumbUrl, aredlRank] = await Promise.all([
+            gp.fetchThumbUrl(level.id),
+            level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
+        ]);
+        await interaction.editReply(buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed: true }));
     }
 }

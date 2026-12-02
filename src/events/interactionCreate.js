@@ -73,7 +73,7 @@ const { handleButton: handleDmOriginButton, handleModal: handleDmReportModal } =
 const { handleTeamButton: handleDmTeamButton, handleTeamModal: handleDmTeamModal } = require('../interactions/dmTeam');
 const { PREFIX: FEED_SENSE_PREFIX, handleButton: handleFeedSense } = require('../interactions/feedSense');
 const { HARDEST_PREFIX, handleHardestButton, handleHardestModal } = require('../commands/utility/hardest');
-const { GD_BTN_PREFIX, handleGdButton } = require('../commands/utility/gd');
+const { GD_BTN_PREFIX, GD_SEL_PREFIX, handleGdButton, handleGdSelect } = require('../commands/utility/gd');
 const { t, formatDecimal, languageOf } = require('../i18n');
 
 const { reportInteractionError } = require('../utils/interactionErrors');
@@ -174,6 +174,10 @@ module.exports = {
     }
     if (interaction.isButton() && interaction.customId.startsWith(GD_BTN_PREFIX)) {
       try { await handleGdButton(interaction); } catch (err) { reportInteractionError(interaction, 'Error handling a Geometry Petto button:', err); }
+      return;
+    }
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith(GD_SEL_PREFIX)) {
+      try { await handleGdSelect(interaction); } catch (err) { reportInteractionError(interaction, 'Error handling a Geometry Petto select menu:', err); }
       return;
     }
     if (interaction.isButton() && interaction.customId.startsWith(HARDEST_PREFIX)) {

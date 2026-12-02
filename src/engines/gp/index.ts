@@ -513,11 +513,22 @@ export async function fetchDWE(kind: 'daily' | 'weekly' | 'event', index = 0): P
   return { ...level, dweNumber, dweKind: kind, dweIndex: safeIdx };
 }
 
-export async function fetchAccountComments(accountId: string | number, page = 0): Promise<Array<{ text: string; likes: number; age: string }>> {
-  const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+export async function fetchTopLeaderboard(stat: 'stars' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
+  const type = stat === 'cp' ? 'creators' : 'top';
+  const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
   if (!raw) return [];
-  const list = raw.split('#')[0].split('|').filter(Boolean);
-  return list.slice(0, 8).map((entry) => {
+  return raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
+}
+
+export async function fetchAccountCommentsPage(
+  accountId: string | number,
+  page = 0,
+): Promise<{ items: Array<{ text: string; likes: number; age: string }>; total: number }> {
+  const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+  if (!raw) return { items: [], total: 0 };
+  const [listPart = '', pagePart = ''] = raw.split('#');
+  const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+  const items = listPart.split('|').filter(Boolean).map((entry) => {
     const kv = parseKv(entry, '~');
     return {
       text: decodeB64Url(kv['2'] || '').trim() || '(empty)',
@@ -525,18 +536,29 @@ export async function fetchAccountComments(accountId: string | number, page = 0)
       age: kv['9'] || '',
     };
   });
+  return { items, total: Math.max(total, items.length) };
 }
 
-export async function fetchLevelComments(levelId: string | number, page = 0, mode = 1): Promise<Array<{ author: string; text: string; likes: number; percent: number; age: string }>> {
+export async function fetchAccountComments(accountId: string | number, page = 0): Promise<Array<{ text: string; likes: number; age: string }>> {
+  const { items } = await fetchAccountCommentsPage(accountId, page);
+  return items.slice(0, 8);
+}
+
+export async function fetchLevelCommentsPage(
+  levelId: string | number,
+  page = 0,
+  mode = 0,
+): Promise<{ items: Array<{ author: string; text: string; likes: number; percent: number; age: string }>; total: number }> {
   const raw = await boomlingsPost('getGJComments21.php', {
     levelID: String(levelId),
     page: String(Math.max(0, page)),
     mode: String(mode),
-    count: '8',
+    count: '10',
   });
-  if (!raw) return [];
-  const list = raw.split('#')[0].split('|').filter(Boolean);
-  return list.slice(0, 8).map((entry) => {
+  if (!raw) return { items: [], total: 0 };
+  const [listPart = '', pagePart = ''] = raw.split('#');
+  const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+  const items = listPart.split('|').filter(Boolean).map((entry) => {
     const [cmtPart = '', userPart = ''] = entry.split(':');
     const ckv = parseKv(cmtPart, '~');
     const ukv = parseKv(userPart, '~');
@@ -548,6 +570,12 @@ export async function fetchLevelComments(levelId: string | number, page = 0, mod
       age: ckv['9'] || '',
     };
   });
+  return { items, total: Math.max(total, items.length) };
+}
+
+export async function fetchLevelComments(levelId: string | number, page = 0, mode = 1): Promise<Array<{ author: string; text: string; likes: number; percent: number; age: string }>> {
+  const { items } = await fetchLevelCommentsPage(levelId, page, mode);
+  return items.slice(0, 8);
 }
 
 export async function fetchGDLeaderboard(accountId: string | number, stat: 'stars' | 'moons' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {

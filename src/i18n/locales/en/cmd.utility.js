@@ -217,6 +217,8 @@ module.exports = {
   'cmd.utility.gd.global.desc': 'Show a player’s relative global leaderboard position',
   'cmd.utility.gd.global.opt.username.desc': 'Geometry Dash username',
   'cmd.utility.gd.global.opt.stat.desc': 'Leaderboard stat',
+  'cmd.utility.gd.top-100.desc': 'Show the Top 100 global Geometry Dash leaderboard',
+  'cmd.utility.gd.top-100.opt.stat.desc': 'Leaderboard stat',
   'cmd.utility.gd.search.desc': 'Search a Geometry Dash level by name or ID',
   'cmd.utility.gd.search.opt.query.desc': 'Level name or ID',
   'cmd.utility.gd.search.opt.detailed.desc': 'Show extra level info (objects, orbs, version)',

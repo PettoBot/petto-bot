@@ -10,6 +10,8 @@ module.exports = {
   'cmd.utility.gd.global.desc': 'Muestra la posición global relativa de un jugador.',
   'cmd.utility.gd.global.opt.username.desc': 'Usuario de Geometry Dash',
   'cmd.utility.gd.global.opt.stat.desc': 'Estadística del ranking',
+  'cmd.utility.gd.top-100.desc': 'Muestra el Top 100 global de Geometry Dash.',
+  'cmd.utility.gd.top-100.opt.stat.desc': 'Estadística del ranking',
   'cmd.utility.gd.search.desc': 'Busca un nivel de Geometry Dash por nombre o ID.',
   'cmd.utility.gd.search.opt.query.desc': 'Nombre o ID del nivel',
   'cmd.utility.gd.search.opt.detailed.desc': 'Mostrar información extra del nivel',

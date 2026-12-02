@@ -9,7 +9,10 @@ exports.compareHardest = compareHardest;
 exports.fetchGDProfile = fetchGDProfile;
 exports.searchGDLevels = searchGDLevels;
 exports.fetchDWE = fetchDWE;
+exports.fetchTopLeaderboard = fetchTopLeaderboard;
+exports.fetchAccountCommentsPage = fetchAccountCommentsPage;
 exports.fetchAccountComments = fetchAccountComments;
+exports.fetchLevelCommentsPage = fetchLevelCommentsPage;
 exports.fetchLevelComments = fetchLevelComments;
 exports.fetchGDLeaderboard = fetchGDLeaderboard;
 exports.fetchAREDLRank = fetchAREDLRank;
@@ -503,12 +506,20 @@ async function fetchDWE(kind, index = 0) {
     }
     return { ...level, dweNumber, dweKind: kind, dweIndex: safeIdx };
 }
-async function fetchAccountComments(accountId, page = 0) {
-    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+async function fetchTopLeaderboard(stat = 'stars') {
+    const type = stat === 'cp' ? 'creators' : 'top';
+    const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
     if (!raw)
         return [];
-    const list = raw.split('#')[0].split('|').filter(Boolean);
-    return list.slice(0, 8).map((entry) => {
+    return raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
+}
+async function fetchAccountCommentsPage(accountId, page = 0) {
+    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+    if (!raw)
+        return { items: [], total: 0 };
+    const [listPart = '', pagePart = ''] = raw.split('#');
+    const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+    const items = listPart.split('|').filter(Boolean).map((entry) => {
         const kv = parseKv(entry, '~');
         return {
             text: decodeB64Url(kv['2'] || '').trim() || '(empty)',
@@ -516,18 +527,24 @@ async function fetchAccountComments(accountId, page = 0) {
             age: kv['9'] || '',
         };
     });
+    return { items, total: Math.max(total, items.length) };
 }
-async function fetchLevelComments(levelId, page = 0, mode = 1) {
+async function fetchAccountComments(accountId, page = 0) {
+    const { items } = await fetchAccountCommentsPage(accountId, page);
+    return items.slice(0, 8);
+}
+async function fetchLevelCommentsPage(levelId, page = 0, mode = 0) {
     const raw = await boomlingsPost('getGJComments21.php', {
         levelID: String(levelId),
         page: String(Math.max(0, page)),
         mode: String(mode),
-        count: '8',
+        count: '10',
     });
     if (!raw)
-        return [];
-    const list = raw.split('#')[0].split('|').filter(Boolean);
-    return list.slice(0, 8).map((entry) => {
+        return { items: [], total: 0 };
+    const [listPart = '', pagePart = ''] = raw.split('#');
+    const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+    const items = listPart.split('|').filter(Boolean).map((entry) => {
         const [cmtPart = '', userPart = ''] = entry.split(':');
         const ckv = parseKv(cmtPart, '~');
         const ukv = parseKv(userPart, '~');
@@ -539,6 +556,11 @@ async function fetchLevelComments(levelId, page = 0, mode = 1) {
             age: ckv['9'] || '',
         };
     });
+    return { items, total: Math.max(total, items.length) };
+}
+async function fetchLevelComments(levelId, page = 0, mode = 1) {
+    const { items } = await fetchLevelCommentsPage(levelId, page, mode);
+    return items.slice(0, 8);
 }
 async function fetchGDLeaderboard(accountId, stat = 'stars') {
     const type = stat === 'cp' ? 'creators' : 'top';
