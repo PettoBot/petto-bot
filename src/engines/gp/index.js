@@ -279,13 +279,15 @@ async function fetchBuf(url, timeoutMs = 6500) {
         return null;
     }
 }
-async function boomlingsPost(endpoint, params, timeoutMs = 8000) {
+async function boomlingsPost(endpoint, params, timeoutMs = 8000, noCache = false) {
     const bodyStr = new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString();
     const cacheKey = `${endpoint}?${bodyStr}`;
     const now = Date.now();
-    const cached = boomlingsCache.get(cacheKey);
-    if (cached && cached.expiresAt > now)
-        return cached.value;
+    if (!noCache) {
+        const cached = boomlingsCache.get(cacheKey);
+        if (cached && cached.expiresAt > now)
+            return cached.value;
+    }
     const saveAndReturn = (text) => {
         if (!text || text === '-1' || text === '-2')
             return null;
@@ -618,8 +620,8 @@ async function fetchTopLeaderboard(stat = 'stars') {
         return [];
     return raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
 }
-async function fetchAccountCommentsPage(accountId, page = 0) {
-    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+async function fetchAccountCommentsPage(accountId, page = 0, opts = {}) {
+    const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) }, 8000, Boolean(opts.noCache));
     if (!raw)
         return { items: [], total: 0 };
     const [listPart = '', pagePart = ''] = raw.split('#');

@@ -297,12 +297,19 @@ async function fetchBuf(url: string, timeoutMs = 6500): Promise<Buffer | null> {
   }
 }
 
-async function boomlingsPost(endpoint: string, params: Record<string, string>, timeoutMs = 8000): Promise<string | null> {
+async function boomlingsPost(
+  endpoint: string,
+  params: Record<string, string>,
+  timeoutMs = 8000,
+  noCache = false,
+): Promise<string | null> {
   const bodyStr = new URLSearchParams({ secret: BOOMLINGS_SECRET, ...params }).toString();
   const cacheKey = `${endpoint}?${bodyStr}`;
   const now = Date.now();
-  const cached = boomlingsCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) return cached.value;
+  if (!noCache) {
+    const cached = boomlingsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.value;
+  }
 
   const saveAndReturn = (text: string): string | null => {
     if (!text || text === '-1' || text === '-2') return null;
@@ -624,8 +631,14 @@ export async function fetchTopLeaderboard(stat: 'stars' | 'cp' = 'stars'): Promi
 export async function fetchAccountCommentsPage(
   accountId: string | number,
   page = 0,
+  opts: { noCache?: boolean } = {},
 ): Promise<{ items: Array<{ text: string; likes: number; age: string }>; total: number }> {
-  const raw = await boomlingsPost('getGJAccountComments20.php', { accountID: String(accountId), page: String(Math.max(0, page)) });
+  const raw = await boomlingsPost(
+    'getGJAccountComments20.php',
+    { accountID: String(accountId), page: String(Math.max(0, page)) },
+    8000,
+    Boolean(opts.noCache),
+  );
   if (!raw) return { items: [], total: 0 };
   const [listPart = '', pagePart = ''] = raw.split('#');
   const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
