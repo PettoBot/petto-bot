@@ -203,6 +203,7 @@ const BOOMLINGS_OFFICIAL = 'https://www.boomlings.com/database';
 const BOOMLINGS_SECRET = 'Wmfd2893gb7';
 const BOOMLINGS_CACHE_MAX = 300;
 const boomlingsCache = new Map<string, { value: string; expiresAt: number }>();
+let directBlockedUntil = 0;
 
 function getBoomlingsBases(): string[] {
   const list: string[] = [];
@@ -215,6 +216,39 @@ function getBoomlingsBases(): string[] {
   for (const part of fallbacks.split(',')) pushUrl(part);
   pushUrl(BOOMLINGS_OFFICIAL);
   return list;
+}
+
+async function relayBoomlingsViaWorker(endpoint: string, bodyStr: string): Promise<{ ok: boolean; text: string | null; err?: string }> {
+  try {
+    const linkRuntime = require('../../utils/linkRuntime') as { getHub(): any };
+    const config = require('../../config') as { dbBridgeSecret?: string | null };
+    const hub = linkRuntime?.getHub?.();
+    const secret = String(config?.dbBridgeSecret || '').trim();
+    if (!hub || !secret) return { ok: false, text: null };
+    const connected: Array<{ worker: string }> = hub.workersConnected?.() || [];
+    if (!connected.length) return { ok: false, text: null };
+    let lastErr = '';
+    for (const w of connected) {
+      try {
+        const resp = await hub.forward(w.worker, {
+          method: 'POST',
+          path: `/api/internal/gd-proxy/${endpoint}`,
+          headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-gd-internal': secret },
+          body: Buffer.from(bodyStr, 'utf8'),
+        });
+        if (resp && resp.status >= 200 && resp.status < 300) {
+          const text = Buffer.isBuffer(resp.body) ? resp.body.toString('utf8').trim() : String(resp.body || '').trim();
+          return { ok: true, text };
+        }
+        lastErr = `worker:${w.worker} HTTP ${resp?.status ?? 502}`;
+      } catch (e: any) {
+        lastErr = `worker:${w.worker} ${e?.message || e}`;
+      }
+    }
+    return { ok: false, text: null, err: lastErr };
+  } catch {
+    return { ok: false, text: null };
+  }
 }
 
 function boomlingsCacheTtl(endpoint: string): number {
@@ -270,6 +304,23 @@ async function boomlingsPost(endpoint: string, params: Record<string, string>, t
   const cached = boomlingsCache.get(cacheKey);
   if (cached && cached.expiresAt > now) return cached.value;
 
+  const saveAndReturn = (text: string): string | null => {
+    if (!text || text === '-1' || text === '-2') return null;
+    if (boomlingsCache.size >= BOOMLINGS_CACHE_MAX) {
+      const firstKey = boomlingsCache.keys().next().value;
+      if (firstKey) boomlingsCache.delete(firstKey);
+    }
+    boomlingsCache.set(cacheKey, { value: text, expiresAt: now + boomlingsCacheTtl(endpoint) });
+    return text;
+  };
+
+  // If direct Boomlings recently returned 403 on this instance (e.g. Discloud primary IP),
+  // prefer relaying through a connected worker shard immediately before retrying direct.
+  if (directBlockedUntil > now) {
+    const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
+    if (relayed.ok) return saveAndReturn(relayed.text || '');
+  }
+
   const bases = getBoomlingsBases();
   const secretHeader = String(process.env.GD_BOOMLINGS_FALLBACK_SECRET || '').trim();
   let lastErr = '';
@@ -291,21 +342,23 @@ async function boomlingsPost(endpoint: string, params: Record<string, string>, t
       });
       if (!res.ok) {
         lastErr = `${base} HTTP ${res.status}`;
+        if (isOfficial && res.status === 403) directBlockedUntil = Date.now() + 30 * 60_000;
         continue;
       }
-      const text = (await res.text()).trim();
-      if (!text || text === '-1' || text === '-2') return null;
-      if (boomlingsCache.size >= BOOMLINGS_CACHE_MAX) {
-        const firstKey = boomlingsCache.keys().next().value;
-        if (firstKey) boomlingsCache.delete(firstKey);
-      }
-      boomlingsCache.set(cacheKey, { value: text, expiresAt: now + boomlingsCacheTtl(endpoint) });
-      return text;
+      return saveAndReturn((await res.text()).trim());
     } catch (err: any) {
       lastErr = `${base} ${err?.message || err}`;
     }
   }
-  if (lastErr) console.warn(`[GP1] Boomlings ${endpoint} failed across ${bases.length} route(s): ${lastErr}`);
+
+  // Final automatic fallback: relay through any connected worker shard over the WebSocket link
+  if (directBlockedUntil <= now) {
+    const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
+    if (relayed.ok) return saveAndReturn(relayed.text || '');
+    if (relayed.err) lastErr = `${lastErr}; ${relayed.err}`;
+  }
+
+  if (lastErr) console.warn(`[GP1] Boomlings ${endpoint} failed across all routes: ${lastErr}`);
   return null;
 }
 
