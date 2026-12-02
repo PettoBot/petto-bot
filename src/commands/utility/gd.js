@@ -86,11 +86,15 @@ function fmtCompact(n) {
     return String(v).padStart(7);
 }
 function statPair(e1Key, val1, e2Key, val2) {
-    return `${em(e1Key)} \`${padStat(val1)}\`  ${em(e2Key)} \`${padStat(val2)}\``;
+    return `${em(e1Key)} \`${padStat(val1)}\`　 ${em(e2Key)} \`${padStat(val2)}\``;
 }
 function matchesRating(level, rating) {
     if (!rating)
         return true;
+    if (rating === 'rated')
+        return Number(level.stars ?? 0) > 0;
+    if (rating === 'unrated')
+        return Number(level.stars ?? 0) === 0;
     if (rating === 'featured')
         return Boolean(level.featured);
     if (rating === 'epic')
@@ -187,7 +191,7 @@ async function buildLevelCard(level, lang, extra = {}) {
             type: 2, style: 2,
             custom_id: `${exports.GD_BTN_PREFIX}prof:${String(level.author).slice(0, 40)}`,
             label: 'Profile',
-            emoji: btnEmoji('player'),
+            emoji: btnEmoji('gdprofile'),
         });
     }
     buttons.push({
@@ -243,29 +247,35 @@ async function buildProfilePayload(profile, detailed = false) {
         statPair('star', profile.stars, 'moon', profile.moons),
         statPair('coin', profile.coins, 'usercoin', profile.userCoins),
         statPair('diamond', profile.diamonds, 'demon', profile.demons),
-        `${em('cp')} \`${padStat(profile.cp)}\`  ${gp.rankEmoji(rank)} \`${rankVal.padStart(7)}\``,
+        `${em('cp')} \`${padStat(profile.cp)}\`　 ${gp.rankEmoji(rank)} \`${rankVal.padStart(7)}\``,
     ];
     if (statsBuf) {
         statsLines.push(statPair('daily', profile.classicLevelsCompleted?.daily || 0, 'weekly', profile.classicDemonsCompleted?.weekly || 0));
     }
-    const header = `### ${modBadge}${profile.username}'s Profile\n\n${statsLines.join('\n')}`;
+    const header = `### ${modBadge}${profile.username}'s Profile\n${statsLines.join('\n')}`;
     const socials = [];
     if (profile.youtube)
-        socials.push(`${em('youtube')} [**YouTube**](<https://youtube.com/channel/${profile.youtube}>)`);
+        socials.push(`${em('youtube')} [YouTube](<https://youtube.com/channel/${profile.youtube}>)`);
     if (profile.twitter)
-        socials.push(`${em('twitter')} [**Twitter**](<https://twitter.com/${profile.twitter}>)`);
+        socials.push(`${em('twitter')} [Twitter](<https://twitter.com/${profile.twitter}>)`);
     if (profile.twitch)
-        socials.push(`${em('twitch')} [**Twitch**](<https://twitch.tv/${profile.twitch}>)`);
-    const historyLabel = { all: 'Public', friends: 'Friends Only', off: 'Private' };
-    const msgLabel = { all: 'Enabled', friends: 'Friends Only', off: 'Disabled' };
-    const infoLines = [
-        `${em('info')} **Account ID:** ${profile.accountID ?? '?'}`,
-        `${em('player')} **Player ID:** ${profile.playerID ?? '?'}`,
-        `${em('comments')} **Comment History:** ${historyLabel[profile.commentHistory] ?? profile.commentHistory ?? 'Public'}`,
-        `${em('friends')} **Friend Requests:** ${profile.friendRequests ? 'Enabled' : 'Disabled'}`,
-        `${em('message')} **Private Messages:** ${msgLabel[profile.messages] ?? profile.messages ?? 'Enabled'}`,
-    ];
-    const infoBlock = [socials.length ? socials.join('　 ') : null, infoLines.join('\n')].filter(Boolean).join('\n\n');
+        socials.push(`${em('twitch')} [Twitch](<https://twitch.tv/${profile.twitch}>)`);
+    const historyLabel = { all: 'Public', friends: 'Friends', off: 'Private' };
+    const msgLabel = { all: 'All', friends: 'Friends', off: 'Disabled' };
+    const groupLabel = { all: 'All', friends: 'Friends', off: 'Disabled' };
+    const infoLines = [];
+    if (profile.discord)
+        infoLines.push(`${em('discord')} **Discord:** @${String(profile.discord).replace(/^@/, '')}`);
+    infoLines.push(`${em('info')} **Account ID:** ${profile.accountID ?? '?'}`);
+    infoLines.push(`${em('player')} **Player ID:** ${profile.playerID ?? '?'}`);
+    if (Number(profile.followers ?? 0) > 0)
+        infoLines.push(`${em('follower')} **Followers:** ${profile.followers}`);
+    infoLines.push(`${em('comments')} **Comment History:** ${historyLabel[profile.commentHistory] ?? profile.commentHistory ?? 'Public'}`);
+    infoLines.push(`${em('friends')} **Friend Requests:** ${profile.friendRequests ? 'Enabled' : 'Disabled'}`);
+    infoLines.push(`${em('message')} **Private Messages:** ${msgLabel[profile.messages] ?? profile.messages ?? 'All'}`);
+    if (profile.groupInvites)
+        infoLines.push(`${em('group')} **Group Invites:** ${groupLabel[profile.groupInvites] ?? profile.groupInvites}`);
+    const infoBlock = [socials.length ? socials.join('　　') : null, infoLines.join('\n')].filter(Boolean).join('\n\n');
     const inner = [
         thumbBuf
             ? { type: 9, accessory: { type: 11, media: { url: 'attachment://thumb.png' }, description: null, spoiler: false }, components: [{ type: 10, content: header }] }
@@ -291,12 +301,14 @@ async function buildProfilePayload(profile, detailed = false) {
         });
     }
     if (profile.accountID) {
-        profileButtons.push({
-            type: 2, style: 2,
-            custom_id: `${exports.GD_BTN_PREFIX}acmt:${profile.accountID}:0:${String(profile.username).slice(0, 28)}`,
-            label: 'Comments',
-            emoji: btnEmoji('comments'),
-        });
+        if (profile.commentHistory !== 'off') {
+            profileButtons.push({
+                type: 2, style: 2,
+                custom_id: `${exports.GD_BTN_PREFIX}acmt:${profile.accountID}:0:${String(profile.username).slice(0, 28)}`,
+                label: 'Comments',
+                emoji: btnEmoji('comments'),
+            });
+        }
         if (!statsBuf) {
             profileButtons.push({
                 type: 2, style: 2,
@@ -315,6 +327,49 @@ async function buildProfilePayload(profile, detailed = false) {
         flags: discord_js_1.MessageFlags.IsComponentsV2,
         allowedMentions: { parse: [] },
     };
+}
+function buildSearchListPayload(levels, query, page, hasMore) {
+    const inner = [
+        { type: 10, content: `Search results for **"${query}"**` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    for (const lv of levels.slice(0, 5)) {
+        const diffUrl = gp.buildDiffIconUrl(lv);
+        const likeEm = Number(lv.likes ?? 0) < 0 ? em('dislike') : em('like');
+        const song = lv.songName ? `${em('music')} __${lv.songName}__ by ${lv.songAuthor || '?'}` : null;
+        const content = [
+            `### **__${lv.name}__** by ${lv.author || '?'}`,
+            `${em('info')} ID: ${lv.id}`,
+            `${em('download')} \`${fmtCompact(lv.downloads)}\`  ${likeEm} \`${fmtCompact(lv.likes)}\``,
+            `${em('clock')} ${lv.length || '?'}`,
+            song,
+        ].filter(Boolean).join('\n');
+        inner.push({ type: 9, components: [{ type: 10, content }], accessory: { type: 11, media: { url: diffUrl }, description: null, spoiler: false } });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    inner.push({ type: 10, content: `Page ${page + 1} · Use the buttons below to navigate.` });
+    const selectOpts = levels.slice(0, 5).map((lv) => ({
+        label: String(lv.name || 'Level').slice(0, 100),
+        value: String(lv.id),
+        description: `${lv.difficulty || 'NA'}${Number(lv.stars ?? 0) > 0 ? ` · ${lv.stars}★` : ''} · ID ${lv.id}`.slice(0, 100),
+        emoji: gp.gdDiffEmojiObj(lv.difficulty),
+    }));
+    const safeQ = query.replace(/:/g, ' ').slice(0, 40);
+    const components = [{ type: 17, accent_color: null, spoiler: false, components: inner }];
+    if (selectOpts.length) {
+        components.push({
+            type: 1,
+            components: [{ type: 3, custom_id: `${exports.GD_SEL_PREFIX}lvl`, placeholder: 'Select a level...', min_values: 1, max_values: 1, options: selectOpts }],
+        });
+    }
+    components.push({
+        type: 1,
+        components: [
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}srch:${Math.max(0, page - 1)}:${safeQ}`, label: '◀', disabled: page === 0 },
+            { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}srch:${page + 1}:${safeQ}`, label: '▶', disabled: !hasMore },
+        ],
+    });
+    return { components, files: [], flags: discord_js_1.MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 function buildLevelByPayload(levels, creatorName, playerId, page, hasMore) {
     const inner = [
@@ -527,14 +582,14 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .addStringOption((opt) => opt.setName('rating')
     .setDescription('Filter by rating')
     .setRequired(false)
-    .addChoices({ name: 'Featured', value: 'featured' }, { name: 'Epic', value: 'epic' }, { name: 'Legendary', value: 'legendary' }, { name: 'Mythic', value: 'mythic' }, { name: 'Demon', value: 'demon' })))
+    .addChoices({ name: 'Rated', value: 'rated' }, { name: 'Unrated', value: 'unrated' }, { name: 'Featured', value: 'featured' }, { name: 'Epic', value: 'epic' }, { name: 'Legendary', value: 'legendary' }, { name: 'Mythic', value: 'mythic' }, { name: 'Demon', value: 'demon' })))
     .addSubcommand((sub) => sub.setName('level-by')
     .setDescription('Show levels created by a Geometry Dash player')
     .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash creator username').setRequired(true).setMaxLength(50))
     .addStringOption((opt) => opt.setName('rating')
     .setDescription('Filter by rating')
     .setRequired(false)
-    .addChoices({ name: 'Featured', value: 'featured' }, { name: 'Epic', value: 'epic' }, { name: 'Legendary', value: 'legendary' }, { name: 'Mythic', value: 'mythic' }, { name: 'Demon', value: 'demon' })))
+    .addChoices({ name: 'Rated', value: 'rated' }, { name: 'Unrated', value: 'unrated' }, { name: 'Featured', value: 'featured' }, { name: 'Epic', value: 'epic' }, { name: 'Legendary', value: 'legendary' }, { name: 'Mythic', value: 'mythic' }, { name: 'Demon', value: 'demon' })))
     .addSubcommand((sub) => sub.setName('dwe')
     .setDescription('Show the current Daily, Weekly Demon, or Event level')
     .addStringOption((opt) => opt.setName('type')
@@ -694,20 +749,25 @@ async function execute(interaction) {
         return;
     }
     if (sub === 'search') {
-        const query = interaction.options.getString('query', true);
+        const query = interaction.options.getString('query', true).trim();
         const detailed = interaction.options.getBoolean('detailed') ?? false;
         const rating = interaction.options.getString('rating');
-        const levels = await gp.searchGDLevels(query, { count: 10 });
-        const level = levels.find((lv) => matchesRating(lv, rating));
-        if (!level) {
+        const levels = await gp.searchGDLevels(query, { count: 10, page: 0 });
+        const filtered = levels.filter((lv) => matchesRating(lv, rating));
+        if (!filtered.length) {
             await interaction.editReply({ content: `No se encontró ningún nivel para \`${query}\`.` });
             return;
         }
-        const [thumbUrl, aredlRank] = await Promise.all([
-            gp.fetchThumbUrl(level.id),
-            level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
-        ]);
-        await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
+        if (/^\d+$/.test(query) || filtered.length === 1) {
+            const level = filtered[0];
+            const [thumbUrl, aredlRank] = await Promise.all([
+                gp.fetchThumbUrl(level.id),
+                level.difficulty === 'Extreme Demon' ? gp.fetchAREDLRank(level.id) : Promise.resolve(null),
+            ]);
+            await interaction.editReply(await buildLevelCard(level, lang, { thumbUrl, aredlRank, detailed }));
+            return;
+        }
+        await interaction.editReply(buildSearchListPayload(filtered.slice(0, 5), query, 0, filtered.length > 5 || levels.length >= 10));
         return;
     }
     if (sub === 'level-by') {
@@ -818,6 +878,18 @@ async function handleGdButton(interaction) {
         if (!rows.length)
             return;
         await interaction.editReply(await buildTop100Payload(rows, stat, page));
+        return;
+    }
+    if (action === 'srch') {
+        const page = Math.max(0, parseInt(parts[1] || '0', 10) || 0);
+        const q = parts.slice(2).join(':');
+        const apiPage = Math.floor((page * 5) / 10);
+        const offset = (page * 5) % 10;
+        const rawLevels = await gp.searchGDLevels(q, { count: 10, page: apiPage });
+        const slice = rawLevels.slice(offset, offset + 5);
+        if (!slice.length)
+            return;
+        await interaction.editReply(buildSearchListPayload(slice, q, page, rawLevels.length > offset + 5 || rawLevels.length >= 10));
         return;
     }
     if (action === 'lvls') {

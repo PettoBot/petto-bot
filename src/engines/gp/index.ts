@@ -224,9 +224,9 @@ async function relayBoomlingsViaWorker(endpoint: string, bodyStr: string): Promi
     const config = require('../../config') as { dbBridgeSecret?: string | null };
     const hub = linkRuntime?.getHub?.();
     const secret = String(config?.dbBridgeSecret || '').trim();
-    if (!hub || !secret) return { ok: false, text: null };
+    if (!hub || !secret) return { ok: false, text: null, err: !hub ? 'no-link-hub' : 'no-bridge-secret' };
     const connected: Array<{ worker: string }> = hub.workersConnected?.() || [];
-    if (!connected.length) return { ok: false, text: null };
+    if (!connected.length) return { ok: false, text: null, err: 'no-workers-connected' };
     let lastErr = '';
     for (const w of connected) {
       try {
@@ -323,7 +323,9 @@ async function boomlingsPost(
 
   // If direct Boomlings recently returned 403 on this instance (e.g. Discloud primary IP),
   // prefer relaying through a connected worker shard immediately before retrying direct.
+  let triedRelay = false;
   if (directBlockedUntil > now) {
+    triedRelay = true;
     const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
     if (relayed.ok) return saveAndReturn(relayed.text || '');
   }
@@ -359,7 +361,7 @@ async function boomlingsPost(
   }
 
   // Final automatic fallback: relay through any connected worker shard over the WebSocket link
-  if (directBlockedUntil <= now) {
+  if (!triedRelay) {
     const relayed = await relayBoomlingsViaWorker(endpoint, bodyStr);
     if (relayed.ok) return saveAndReturn(relayed.text || '');
     if (relayed.err) lastErr = `${lastErr}; ${relayed.err}`;
@@ -426,9 +428,14 @@ function parseBoomlingsProfile(kv: Record<string, string>): Record<string, any> 
     youtube: kv['20'] || '',
     twitter: kv['44'] || '',
     twitch: kv['45'] || '',
+    discord: kv['58'] || '',
+    instagram: kv['59'] || '',
+    tiktok: kv['60'] || '',
+    followers: parseInt(kv['67'] ?? '0', 10) || 0,
     friendRequests: kv['19'] !== '1',
     messages: PRIVACY_LABELS[msgState] || 'all',
     commentHistory: PRIVACY_LABELS[cmtState] || 'all',
+    groupInvites: PRIVACY_LABELS[parseInt(kv['62'] ?? '0', 10) || 0] || 'all',
     moderator: parseInt(kv['49'] ?? '0', 10) || 0,
     classicDemonsCompleted: {
       easy: d55[0] || 0, medium: d55[1] || 0, hard: d55[2] || 0, insane: d55[3] || 0, extreme: d55[4] || 0, weekly: d55[10] || 0,
@@ -693,21 +700,36 @@ export async function fetchLevelComments(levelId: string | number, page = 0, mod
 }
 
 export async function fetchGDLeaderboard(accountId: string | number, stat: 'stars' | 'moons' | 'cp' = 'stars'): Promise<Array<Record<string, any>>> {
+  const targetId = String(accountId);
+  // If a GD bot account (GD_ACCOUNT_ID + GD_GJP2) is configured, Boomlings returns exact relative neighbors!
+  const botAcc = String(process.env.GD_ACCOUNT_ID || '').trim();
+  const botGjp2 = String(process.env.GD_GJP2 || '').trim();
+  if (botAcc && botGjp2 && stat !== 'cp') {
+    const relRaw = await boomlingsPost('getGJScores20.php', {
+      accountID: targetId,
+      gjp2: botGjp2,
+      type: 'relative',
+      count: '50',
+    });
+    if (relRaw) {
+      const relRows = relRaw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
+      if (relRows.length) return relRows;
+    }
+  }
+
   const type = stat === 'cp' ? 'creators' : 'top';
   const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
   const rows: Array<Record<string, any>> = raw
     ? raw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)))
     : [];
-  const targetId = String(accountId);
   const idx = rows.findIndex((r) => String(r.accountID) === targetId);
   if (idx >= 0) {
-    const start = Math.max(0, idx - 4);
-    return rows.slice(start, start + 10);
+    const start = Math.max(0, idx - 5);
+    return rows.slice(start, start + 11);
   }
-  // Target player is outside top 100: show target player's own rank + top 9
   const infoRaw = await boomlingsPost('getGJUserInfo20.php', { targetAccountID: targetId });
   const self = infoRaw ? parseBoomlingsProfile(parseKv(infoRaw)) : null;
-  if (self && self.username) return [self, ...rows.slice(0, 9)];
+  if (self && self.username) return [...rows.slice(0, 5), self];
   return rows.slice(0, 10);
 }
 
@@ -1043,12 +1065,17 @@ async function loadBMFonts(): Promise<{ gold: BmFont; orange: BmFont } | null> {
   return bmFontsCache;
 }
 
-function drawBMText(ctx: any, font: BmFont, text: string, x: number, y: number, scale: number, align: 'left' | 'center' | 'right' = 'center'): void {
+function bmTextWidth(font: BmFont, text: string, scale: number): number {
   let w = 0;
   for (const ch of text) {
     const g = font.chars[ch.charCodeAt(0)];
     if (g) w += g.xa * scale;
   }
+  return w;
+}
+
+function drawBMText(ctx: any, font: BmFont, text: string, x: number, y: number, scale: number, align: 'left' | 'center' | 'right' = 'center'): void {
+  const w = bmTextWidth(font, text, scale);
   let curX = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
   for (const ch of text) {
     const g = font.chars[ch.charCodeAt(0)];
@@ -1122,8 +1149,14 @@ export async function renderDetailedStatsBuffer(profile: Record<string, any>): P
     const span = (n - 1) * COL_STEP;
     const firstCX = Math.round((W - span) / 2);
     if (fonts) {
-      drawBMText(ctx, fonts.gold, `Classic: ${fmt(cTot)}`, Math.round(W * 0.34), rowY + 12, HDR_S);
-      drawBMText(ctx, fonts.orange, `Platformer: ${fmt(pTot)}`, Math.round(W * 0.67), rowY + 12, HDR_S);
+      const classicStr = `Classic: ${fmt(cTot)}`;
+      const platStr = `Platformer: ${fmt(pTot)}`;
+      const cW = bmTextWidth(fonts.gold, classicStr, HDR_S);
+      const pW = bmTextWidth(fonts.orange, platStr, HDR_S);
+      const hdrGap = 76;
+      const hdrLeft = Math.round((W - (cW + hdrGap + pW)) / 2);
+      drawBMText(ctx, fonts.gold, classicStr, hdrLeft, rowY + 12, HDR_S, 'left');
+      drawBMText(ctx, fonts.orange, platStr, Math.round(hdrLeft + cW + hdrGap), rowY + 12, HDR_S, 'left');
     }
     const faceCY = rowY + 132;
     const numY = rowY + 206;
