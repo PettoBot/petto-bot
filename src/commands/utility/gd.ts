@@ -63,6 +63,7 @@ function buildLevelCard(
 }
 
 export const registerSlash = true;
+export const guildScoped = true;
 export const data = new SlashCommandBuilder()
   .setName('gd')
   .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1')

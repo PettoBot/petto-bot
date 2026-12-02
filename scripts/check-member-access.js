@@ -126,6 +126,8 @@ const EVERYDAY = new Set([
   'server', 'user',
   // /ai (`!ask`, `/ai ask`, `/ai usage`): open to every member on purpose. `ask` has a daily limit for free members inside (scripts/check-ask.js); `usage` only reads.
   'ai',
+  // /gd: Geometry Dash lookups (profile, global rank, search, level-by, dwe).
+  'gd',
 ]);
 // Open at Discord but each subcommand asks for what it needs inside: `MEMBER` is what a plain member may start (everyone, or the author of the ticket, the post or
 // the voice channel; the rest asks for Manage Server or a staff role and refuses a plain member).
@@ -148,6 +150,7 @@ const SELF_GATED = {
   vanity: { MEMBER: [], why: 'shown in the menu for everybody; every subcommand asks for Manage Server when it runs' },
   guildtag: { MEMBER: [], why: 'shown in the menu for everybody; every subcommand asks for Manage Server when it runs' },
   invites: { MEMBER: ['user', 'top', 'who', 'list', 'codes'], why: 'members look at the invites; bonus, config, reward and reset are for Manage Server' },
+  hardest: { MEMBER: ['enviar', 'update'], why: 'members submit and update their Geometry Dash hardest entry; admin subcommands ask for Administrator' },
 };
 // The private tools of the Petto team: open in the pipeline, they answer only to the owner and PETTO_DEVELOPER_IDS inside.
 const TEAM = new Set(['slots', 'botstatus', 'perf', 'guildsend', 'leaveguild', 'guilddebug', 'music', 'blacklist', 'team', 'premiumadmin', 'ceramosadmin']);

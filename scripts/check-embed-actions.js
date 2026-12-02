@@ -52,7 +52,7 @@ guild.roles.cache.find = (fn) => [...guild.roles.cache.values()].find(fn);
   const id = encodeActions([{ type: 'role', ref: '@Members' }, { type: 'removerole', ref: OTHER }, { type: 'embed', ref: 'rules', mode: 'dm' }], guild, 3);
   assert.equal(id, `eb:t${ROLE};r${OTHER};edrules#3`);
   assert.ok(id.length <= 100);
-  assert.deepEqual(decodeCustomId(id), { toggle: [ROLE], add: [], remove: [OTHER], embed: { mode: 'dm', name: 'rules' } });
+  assert.deepEqual(decodeCustomId(id), { toggle: [ROLE], add: [], remove: [OTHER], embed: { mode: 'dm', name: 'rules' }, ticket: null });
   assert.equal(encodeActions([{ type: 'role', ref: '@Nobody' }], guild), null, 'a role that does not exist gives no button');
   assert.equal(decodeCustomId('petto_other:1'), null);
 

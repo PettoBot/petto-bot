@@ -801,7 +801,7 @@ function tailOf(node) {
     const now = { ...SHORT_ALIAS_TABLE, ...TEAM_ALIAS_TABLE }[alias];
     if (now === target) continue;
     const route = client.commandRoutes.get(alias);
-    assert.ok(route && client.commands.has(route.command), `${alias} (was ${target}) is still a route to something that exists (${now ?? 'a route written by hand'})`);
+    assert.ok((route && client.commands.has(route.command)) || client.commands.has(alias), `${alias} (was ${target}) is still a route to something that exists (${now ?? 'a route written by hand'})`);
   }
   spyOn([...wrappedNames, 'prefix', ...SPLIT]);
   const shortOf = (target) => Object.entries(SHORT_ALIAS_TABLE).find(([, value]) => value === target)[0];

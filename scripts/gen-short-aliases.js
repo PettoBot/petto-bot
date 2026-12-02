@@ -38,7 +38,7 @@ const LAST = ['agedrole', 'messagerole', 'server', 'user', 'mod', 'game', 'me', 
 // A stem that is not the first letter or a short alias already there: the usual way people shorten the name.
 const STEMS = { image: 'i', ticket: 'tk', feed: 'fd', backup: 'bk', counter: 'cn', snipe: 'sn', afk: 'af', remind: 'rm', forum: 'fr' };
 // Left out: the actions of /action have their own words (`!hug`), and these are not for members to type.
-const SKIPPED_COMMANDS = new Set(['action', '247']); // `247` is a number: a short word is letters only
+const SKIPPED_COMMANDS = new Set(['action', '247', 'gd', 'hardest']); // `247` is a number; `gd` and `hardest` are slash-first Geometry Dash commands
 const SKIPPED_SUBCOMMANDS = new Set(['economy work']); // `/work` and `!work` are direct commands; do not revive the old `!ewo` shortcut.
 
 /** Everything the rule needs to know about the commands, read from the command files. */

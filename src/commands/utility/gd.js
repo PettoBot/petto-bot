@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.data = exports.registerSlash = void 0;
+exports.data = exports.guildScoped = exports.registerSlash = void 0;
 exports.execute = execute;
 // i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
@@ -58,6 +58,7 @@ function buildLevelCard(level, lang, extra = {}) {
     };
 }
 exports.registerSlash = true;
+exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder()
     .setName('gd')
     .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1')

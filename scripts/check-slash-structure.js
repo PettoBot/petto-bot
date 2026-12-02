@@ -55,7 +55,7 @@ assert.ok(!paths.has('config prefix show'), 'the prefix of the server is /prefix
 
 // ---------------------------------------------------------------- 3. names made of whole words
 // A word of one or two letters is only allowed when it is a word people know.
-const SHORT_WORDS = new Set(['ai', 'me', 'id', 'to', 'tv', 'xp', 'on', 'off', 'in', 'of', 'no', 'dm', 'by', 'up', 'hi']);
+const SHORT_WORDS = new Set(['ai', 'me', 'id', 'to', 'tv', 'xp', 'on', 'off', 'in', 'of', 'no', 'dm', 'by', 'up', 'hi', 'gd']);
 // Abbreviations and cryptic shorts that must never come back (a whole word, or the start of a word: `imgonly`).
 const DENY_WORDS = new Set(['cfg', 'conf', 'msg', 'chan', 'chn', 'ch', 'rr', 'br', 'sr', 'mbo', 'tk', 'tkt', 'perm', 'perms', 'cmd', 'cmds', 'img', 'pic', 'pics', 'vc', 'poj', 'rps', 'gw', 'am', 'cnt', 'tmr', 'vm', 'sug', 'lvl', 'lb', 'usr', 'srv', 'chat', 'mem', 'mbr', 'rep']);
 const DENY_START = /^(img|cfg|msg|chn|tkt|poj|imute|iunmute|rmute|runmute|inrole|ptr)/;

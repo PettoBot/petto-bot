@@ -177,6 +177,7 @@ async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promise<void>
 // ─── Slash Command ───────────────────────────────────────────────────────────
 
 export const registerSlash = true;
+export const guildScoped = true;
 export const data = new SlashCommandBuilder()
   .setName('hardest')
   .setDescription('Sistema de Hardest List de Geometry Dash (Motor GP1)')
@@ -208,11 +209,15 @@ export const data = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('reset').setDescription('[Admin] Reinicia todas las entradas de la Hardest List'));
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  if (!interaction.inGuild() || !interaction.guild) return;
+  if (!interaction.guild) return;
   const sub = interaction.options.getSubcommand();
   const guildId = interaction.guild.id;
 
   if (sub === 'enviar' || sub === 'update') {
+    if (typeof interaction.showModal !== 'function') {
+      await interaction.reply({ content: `${EMOJI.INFO} Usa \`/hardest ${sub}\` como comando slash para abrir el formulario.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
     const modal = new ModalBuilder()
       .setCustomId(sub === 'enviar' ? 'hardest_submit_new' : 'hardest_submit_update')
       .setTitle(sub === 'enviar' ? 'Enviar a la Hardest List' : 'Actualizar tu Hardest');
@@ -234,7 +239,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     return;
   }
 
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+  const canManage = Boolean(
+    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
+    || (interaction.member as any)?.permissions?.has?.(PermissionFlagsBits.Administrator),
+  );
+  if (!canManage) {
     await interaction.reply({ content: `${EMOJI.DENY} Solo administradores pueden usar este subcomando.`, flags: MessageFlags.Ephemeral });
     return;
   }

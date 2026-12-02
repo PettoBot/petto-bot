@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.data = exports.registerSlash = exports.HARDEST_PREFIX = void 0;
+exports.data = exports.guildScoped = exports.registerSlash = exports.HARDEST_PREFIX = void 0;
 exports.execute = execute;
 exports.handleHardestModal = handleHardestModal;
 exports.handleHardestButton = handleHardestButton;
@@ -162,6 +162,7 @@ async function refreshPinnedTop(guild, cfg) {
 }
 // ─── Slash Command ───────────────────────────────────────────────────────────
 exports.registerSlash = true;
+exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder()
     .setName('hardest')
     .setDescription('Sistema de Hardest List de Geometry Dash (Motor GP1)')
@@ -184,11 +185,15 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .addIntegerOption((o) => o.setName('rank').setDescription('Posición AREDL').setRequired(true).setMinValue(1)))
     .addSubcommand((s) => s.setName('reset').setDescription('[Admin] Reinicia todas las entradas de la Hardest List'));
 async function execute(interaction) {
-    if (!interaction.inGuild() || !interaction.guild)
+    if (!interaction.guild)
         return;
     const sub = interaction.options.getSubcommand();
     const guildId = interaction.guild.id;
     if (sub === 'enviar' || sub === 'update') {
+        if (typeof interaction.showModal !== 'function') {
+            await interaction.reply({ content: `${EMOJI.INFO} Usa \`/hardest ${sub}\` como comando slash para abrir el formulario.`, flags: discord_js_1.MessageFlags.Ephemeral });
+            return;
+        }
         const modal = new discord_js_1.ModalBuilder()
             .setCustomId(sub === 'enviar' ? 'hardest_submit_new' : 'hardest_submit_update')
             .setTitle(sub === 'enviar' ? 'Enviar a la Hardest List' : 'Actualizar tu Hardest');
@@ -196,7 +201,9 @@ async function execute(interaction) {
         await interaction.showModal(modal);
         return;
     }
-    if (!interaction.memberPermissions?.has(discord_js_1.PermissionFlagsBits.Administrator)) {
+    const canManage = Boolean(interaction.memberPermissions?.has(discord_js_1.PermissionFlagsBits.Administrator)
+        || interaction.member?.permissions?.has?.(discord_js_1.PermissionFlagsBits.Administrator));
+    if (!canManage) {
         await interaction.reply({ content: `${EMOJI.DENY} Solo administradores pueden usar este subcomando.`, flags: discord_js_1.MessageFlags.Ephemeral });
         return;
     }
