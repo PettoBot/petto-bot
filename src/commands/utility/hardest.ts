@@ -173,7 +173,7 @@ function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: nu
   };
 }
 
-async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promise<void> {
+export async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promise<void> {
   if (!cfg.topChannelId || !cfg.topMessageId) return;
   const ch = await guild.channels.fetch(cfg.topChannelId).catch(() => null);
   if (!ch || !('messages' in ch)) return;

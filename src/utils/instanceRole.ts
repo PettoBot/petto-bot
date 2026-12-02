@@ -17,6 +17,7 @@ export const ESSENTIAL_JOBS: ReadonlySet<string> = new Set(['startActivityStatsJ
 export const ONE_PER_BOT: ReadonlySet<string> = new Set([
   'startStatusProbeJob', 'startStatsCategoryJob', 'startGlobalStatsJob', 'startGuildPurgeJob', 'startQuestAlertsJob', 'startRolloutAlertsJob',
   'startPremiumRoleJob', 'startPremiumCleanupJob', 'startPremiumLogJob', 'startPremiumWatchJob', 'startFormCleanupJob', 'startAppealCleanupJob', 'startVerifyChecksJob',
+  'startGdNotifier',
 ]);
 
 /** The names the perf measurement gives to those jobs (`startGuildPurgeJob` -> `guildPurgeJob`, with a possible `@60s` suffix for a second interval of the same job). */

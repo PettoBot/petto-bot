@@ -14,6 +14,8 @@ exports.fetchAccountCommentsPage = fetchAccountCommentsPage;
 exports.fetchAccountComments = fetchAccountComments;
 exports.fetchLevelCommentsPage = fetchLevelCommentsPage;
 exports.fetchLevelComments = fetchLevelComments;
+exports.fetchLatestRated = fetchLatestRated;
+exports.fetchGDLists = fetchGDLists;
 exports.fetchGDLeaderboard = fetchGDLeaderboard;
 exports.fetchAREDLRank = fetchAREDLRank;
 exports.fetchThumbUrl = fetchThumbUrl;
@@ -676,24 +678,50 @@ async function fetchLevelComments(levelId, page = 0, mode = 1) {
     const { items } = await fetchLevelCommentsPage(levelId, page, mode);
     return items.slice(0, 8);
 }
+async function fetchLatestRated(count = 5) {
+    const raw = await boomlingsPost('getGJLevels21.php', { type: '11', page: '0' }, 8000, true);
+    if (!raw)
+        return [];
+    return parseBoomlingsLevelList(raw).slice(0, Math.max(1, Math.min(10, count)));
+}
+async function fetchGDLists(accountId, page = 0) {
+    const raw = await boomlingsPost('getGJLevelLists.php', { type: '5', str: String(accountId), page: String(Math.max(0, page)) });
+    if (!raw)
+        return { items: [], total: 0 };
+    const [listPart = '', pagePart = ''] = raw.split('#');
+    const total = parseInt(pagePart.split(':')[0] || '0', 10) || 0;
+    const items = listPart.split('|').filter(Boolean).map((entry) => {
+        const kv = parseKv(entry);
+        const levelIds = (kv['51'] || '').split(',').filter(Boolean);
+        return {
+            id: kv['1'] || '',
+            name: kv['2'] || 'Untitled List',
+            description: decodeB64Url(kv['3'] || '') || '',
+            author: kv['50'] || 'Unknown',
+            downloads: parseInt(kv['10'] ?? '0', 10) || 0,
+            likes: parseInt(kv['14'] ?? '0', 10) || 0,
+            diamonds: parseInt(kv['55'] ?? '0', 10) || 0,
+            levelIds,
+        };
+    }).filter((x) => x.id);
+    return { items, total: Math.max(total, items.length) };
+}
 async function fetchGDLeaderboard(accountId, stat = 'stars') {
     const targetId = String(accountId);
-    // If a GD bot account (GD_ACCOUNT_ID + GD_GJP2) is configured, Boomlings returns exact relative neighbors!
-    const botAcc = String(process.env.GD_ACCOUNT_ID || '').trim();
-    const botGjp2 = String(process.env.GD_GJP2 || '').trim();
-    if (botAcc && botGjp2 && stat !== 'cp') {
-        const relRaw = await boomlingsPost('getGJScores20.php', {
-            accountID: targetId,
-            gjp2: botGjp2,
-            type: 'relative',
-            count: '50',
+    // Try GDBrowser relative leaderboard first (works when a host/worker IP is not Cloudflare-challenged)
+    try {
+        const statParam = stat === 'cp' ? '&creator=1' : stat === 'moons' ? '&moons=1' : '';
+        const res = await fetch(`https://gdbrowser.com/api/leaderboard?type=relative&accountID=${encodeURIComponent(targetId)}&count=25${statParam}`, {
+            headers: ASSET_HEADERS,
+            signal: AbortSignal.timeout(4500),
         });
-        if (relRaw) {
-            const relRows = relRaw.split('|').filter(Boolean).map((entry) => parseBoomlingsProfile(parseKv(entry)));
-            if (relRows.length)
-                return relRows;
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data.length)
+                return data;
         }
     }
+    catch { }
     const type = stat === 'cp' ? 'creators' : 'top';
     const raw = await boomlingsPost('getGJScores20.php', { type, count: '100' });
     const rows = raw

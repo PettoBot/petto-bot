@@ -11,6 +11,7 @@ const discord_js_1 = require("discord.js");
 const crypto = require('node:crypto');
 const gp = require('../../engines/gp');
 const gdLinks = require('../../db/gdLinks');
+const gdNotify = require('../../db/gdNotify');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
 exports.GD_SEL_PREFIX = 'gd_sel:';
@@ -301,20 +302,18 @@ async function buildProfilePayload(profile, detailed = false) {
         });
     }
     if (profile.accountID) {
+        profileButtons.push({
+            type: 2, style: 2,
+            custom_id: `${exports.GD_BTN_PREFIX}lists:${profile.accountID}:0:${String(profile.username).slice(0, 28)}`,
+            label: 'Lists',
+            emoji: btnEmoji('lists'),
+        });
         if (profile.commentHistory !== 'off') {
             profileButtons.push({
                 type: 2, style: 2,
                 custom_id: `${exports.GD_BTN_PREFIX}acmt:${profile.accountID}:0:${String(profile.username).slice(0, 28)}`,
                 label: 'Comments',
                 emoji: btnEmoji('comments'),
-            });
-        }
-        if (!statsBuf) {
-            profileButtons.push({
-                type: 2, style: 2,
-                custom_id: `${exports.GD_BTN_PREFIX}stats:${profile.accountID}:${String(profile.username).slice(0, 28)}`,
-                label: 'Detailed Stats',
-                emoji: btnEmoji('info'),
             });
         }
     }
@@ -547,6 +546,46 @@ function buildAccountCommentsPayload(accountId, username, items, total, page) {
         allowedMentions: { parse: [] },
     };
 }
+function buildListsPayload(accountId, username, items, page, hasMore) {
+    const inner = [
+        { type: 10, content: `### ${em('lists')} Lists by **${username}**` },
+        { type: 14, divider: true, spacing: 1 },
+    ];
+    if (!items.length) {
+        inner.push({ type: 10, content: 'This player has no public lists.' });
+    }
+    else {
+        for (const ls of items.slice(0, 5)) {
+            const likeEm = ls.likes < 0 ? em('dislike') : em('like');
+            const lines = [
+                `### **__${ls.name}__**`,
+                ls.description ? ls.description.slice(0, 140) : null,
+                `${em('info')} List ID: ${ls.id} · ${ls.levelIds.length} levels${ls.diamonds > 0 ? ` · ${em('diamond')} ${ls.diamonds}` : ''}`,
+                `${em('download')} \`${fmtCompact(ls.downloads)}\`  ${likeEm} \`${fmtCompact(ls.likes)}\``,
+            ].filter(Boolean);
+            inner.push({ type: 10, content: lines.join('\n') });
+            inner.push({ type: 14, divider: true, spacing: 1 });
+        }
+    }
+    inner.push({ type: 10, content: `Page ${page + 1} · Use the buttons below to navigate.` });
+    const safeUser = username.slice(0, 28);
+    return {
+        components: [
+            { type: 17, accent_color: null, spoiler: false, components: inner },
+            {
+                type: 1,
+                components: [
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}prof:${safeUser}`, label: '◀ Back' },
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lists:${accountId}:${Math.max(0, page - 1)}:${safeUser}`, label: '◀', disabled: page === 0 },
+                    { type: 2, style: 2, custom_id: `${exports.GD_BTN_PREFIX}lists:${accountId}:${page + 1}:${safeUser}`, label: '▶', disabled: !hasMore },
+                ],
+            },
+        ],
+        files: [],
+        flags: discord_js_1.MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
+    };
+}
 // ─── Slash Command Definition ────────────────────────────────────────────────
 exports.registerSlash = true;
 exports.guildScoped = true;
@@ -596,7 +635,19 @@ exports.data = new discord_js_1.SlashCommandBuilder()
     .setDescription('Daily, Weekly or Event')
     .setRequired(true)
     .addChoices({ name: 'Daily', value: 'daily' }, { name: 'Weekly Demon', value: 'weekly' }, { name: 'Event', value: 'event' }))
-    .addBooleanOption((opt) => opt.setName('detailed').setDescription('Show extra level info').setRequired(false)));
+    .addBooleanOption((opt) => opt.setName('detailed').setDescription('Show extra level info').setRequired(false)))
+    .addSubcommand((sub) => sub.setName('notify')
+    .setDescription('Configure automatic Geometry Dash alerts (Rated, Daily, Weekly, Event)')
+    .addStringOption((opt) => opt.setName('type')
+    .setDescription('Alert type or view current status')
+    .setRequired(true)
+    .addChoices({ name: 'Rated Levels', value: 'rated' }, { name: 'Daily Level', value: 'daily' }, { name: 'Weekly Demon', value: 'weekly' }, { name: 'Event Level', value: 'event' }, { name: 'View Status', value: 'status' }))
+    .addChannelOption((opt) => opt.setName('channel')
+    .setDescription('Channel where alerts will be posted')
+    .addChannelTypes(discord_js_1.ChannelType.GuildText, discord_js_1.ChannelType.GuildAnnouncement)
+    .setRequired(false))
+    .addRoleOption((opt) => opt.setName('role').setDescription('Optional role to mention on each alert').setRequired(false))
+    .addBooleanOption((opt) => opt.setName('disable').setDescription('Disable this alert type').setRequired(false)));
 async function execute(interaction) {
     const sub = interaction.options.getSubcommand();
     if (sub === 'link') {
@@ -634,6 +685,68 @@ async function execute(interaction) {
             content: removed
                 ? 'Tu cuenta de Geometry Dash fue desvinculada correctamente.'
                 : 'No tenías ninguna cuenta de Geometry Dash vinculada.',
+        });
+        return;
+    }
+    if (sub === 'notify') {
+        const canManage = Boolean(interaction.memberPermissions?.has(discord_js_1.PermissionFlagsBits.ManageGuild)
+            || interaction.member?.permissions?.has?.(discord_js_1.PermissionFlagsBits.ManageGuild));
+        if (!canManage) {
+            await interaction.reply({ content: 'Necesitas el permiso **Gestionar servidor** para configurar las alertas de Geometry Dash.', flags: discord_js_1.MessageFlags.Ephemeral });
+            return;
+        }
+        if (!interaction.guildId) {
+            await interaction.reply({ content: 'Este comando solo se puede usar dentro de un servidor.', flags: discord_js_1.MessageFlags.Ephemeral });
+            return;
+        }
+        await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
+        const kind = interaction.options.getString('type', true);
+        const cfg = await gdNotify.getNotifyConfig(interaction.guildId);
+        if (kind === 'status') {
+            const fmtRow = (label, chId, roleId) => `**${label}:** ${chId ? `<#${chId}>` : 'Desactivado'}${chId && roleId ? ` (<@&${roleId}>)` : ''}`;
+            const lines = [
+                `### ${em('star')} Alertas de Geometry Dash`,
+                fmtRow('Rated Levels', cfg.ratedChannelId, cfg.ratedRoleId),
+                fmtRow('Daily Level', cfg.dailyChannelId, cfg.dailyRoleId),
+                fmtRow('Weekly Demon', cfg.weeklyChannelId, cfg.weeklyRoleId),
+                fmtRow('Event Level', cfg.eventChannelId, cfg.eventRoleId),
+            ];
+            await interaction.editReply({
+                components: [{ type: 17, accent_color: null, spoiler: false, components: [{ type: 10, content: lines.join('\n') }] }],
+                flags: discord_js_1.MessageFlags.IsComponentsV2,
+                allowedMentions: { parse: [] },
+            });
+            return;
+        }
+        const disable = interaction.options.getBoolean('disable') ?? false;
+        const channel = interaction.options.getChannel('channel');
+        const role = interaction.options.getRole('role');
+        const keyMap = {
+            rated: { ch: 'ratedChannelId', role: 'ratedRoleId', label: 'Rated Levels' },
+            daily: { ch: 'dailyChannelId', role: 'dailyRoleId', label: 'Daily Level' },
+            weekly: { ch: 'weeklyChannelId', role: 'weeklyRoleId', label: 'Weekly Demon' },
+            event: { ch: 'eventChannelId', role: 'eventRoleId', label: 'Event Level' },
+        };
+        const target = keyMap[kind];
+        if (!target) {
+            await interaction.editReply({ content: 'Tipo de alerta no válido.' });
+            return;
+        }
+        if (disable) {
+            cfg[target.ch] = null;
+            cfg[target.role] = null;
+            await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
+            await interaction.editReply({ content: `✅ Alertas de **${target.label}** desactivadas.` });
+            return;
+        }
+        const nextChannelId = channel?.id ?? cfg[target.ch] ?? interaction.channelId;
+        cfg[target.ch] = nextChannelId;
+        if (role)
+            cfg[target.role] = role.id;
+        await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
+        await interaction.editReply({
+            content: `✅ Alertas de **${target.label}** activadas en <#${nextChannelId}>${cfg[target.role] ? ` con mención a <@&${cfg[target.role]}>` : ''}.`,
+            allowedMentions: { parse: [] },
         });
         return;
     }
@@ -931,6 +1044,18 @@ async function handleGdButton(interaction) {
         if (!slice.length)
             return;
         await interaction.editReply(buildLevelCommentsPayload(levelId, levelName, slice, total, page, mode));
+        return;
+    }
+    if (action === 'lists') {
+        const accountId = parts[1] || '';
+        const page = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+        const uname = parts.slice(3).join(':') || accountId;
+        const apiPage = Math.floor((page * 5) / 10);
+        const offset = (page * 5) % 10;
+        const { items: rawLists, total } = await gp.fetchGDLists(accountId, apiPage);
+        const slice = rawLists.slice(offset, offset + 5);
+        const hasMore = (page + 1) * 5 < total || rawLists.length > offset + 5;
+        await interaction.editReply(buildListsPayload(accountId, uname, slice, page, hasMore));
         return;
     }
     if (action === 'acmt') {

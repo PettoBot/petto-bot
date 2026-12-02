@@ -864,6 +864,85 @@ function startServer(client) {
       }
     });
 
+    // Geometry Dash dashboard panel: Hardest List config/entries + automatic GD notifications (Rated, Daily, Weekly, Event).
+    app.get('/api/dashboard/guild/:guildId/geometry-dash', dashboardDatabaseRateLimiter, async (req, res) => {
+      const access = await dashboardCardAccess(req, res);
+      if (!access) return;
+      res.set('Cache-Control', 'no-store');
+      try {
+        const gdHardest = require('../db/gdHardest');
+        const gdNotify = require('../db/gdNotify');
+        const [hardest, notify] = await Promise.all([
+          gdHardest.getHardestConfig(access.guild.id),
+          gdNotify.getNotifyConfig(access.guild.id),
+        ]);
+        res.json({ ok: true, hardest, notify });
+      } catch (err) {
+        logger.error(`Dashboard geometry-dash GET failed for guild ${req.params.guildId}:`, err);
+        res.status(500).json({ ok: false, error: 'gd_load_failed' });
+      }
+    });
+
+    app.put('/api/dashboard/guild/:guildId/geometry-dash', dashboardDatabaseRateLimiter, async (req, res) => {
+      const access = await dashboardCardAccess(req, res);
+      if (!access) return;
+      const optId = (v) => (typeof v === 'string' && /^\d{5,25}$/.test(v.trim()) ? v.trim() : null);
+      try {
+        const gdHardest = require('../db/gdHardest');
+        const gdNotify = require('../db/gdNotify');
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+        let hardest = await gdHardest.getHardestConfig(access.guild.id);
+        if (body.hardest && typeof body.hardest === 'object') {
+          const h = body.hardest;
+          if ('channelId' in h) hardest.channelId = optId(h.channelId);
+          if ('logChannelId' in h) hardest.logChannelId = optId(h.logChannelId);
+          if (Array.isArray(h.deleteEntryIds) && h.deleteEntryIds.length) {
+            const del = new Set(h.deleteEntryIds.map((x) => String(x)));
+            hardest.entries = hardest.entries.filter((e) => !del.has(String(e.id)));
+          }
+          if (h.rankUpdates && typeof h.rankUpdates === 'object') {
+            for (const entry of hardest.entries) {
+              if (Object.prototype.hasOwnProperty.call(h.rankUpdates, entry.id)) {
+                const raw = h.rankUpdates[entry.id];
+                const parsed = raw === null || raw === '' ? null : Math.max(1, Math.min(100000, Math.floor(Number(raw)) || 0)) || null;
+                entry.aredl_rank = parsed;
+              }
+            }
+          }
+          if (h.resetEntries === true) {
+            hardest.entries = [];
+          }
+          await gdHardest.saveHardestConfig(access.guild.id, hardest);
+          try {
+            const hardestCmd = require('../commands/utility/hardest');
+            if (typeof hardestCmd.refreshPinnedTop === 'function') {
+              await hardestCmd.refreshPinnedTop(access.guild, hardest);
+            }
+          } catch {}
+        }
+
+        let notify = await gdNotify.getNotifyConfig(access.guild.id);
+        if (body.notify && typeof body.notify === 'object') {
+          const n = body.notify;
+          if ('ratedChannelId' in n) notify.ratedChannelId = optId(n.ratedChannelId);
+          if ('ratedRoleId' in n) notify.ratedRoleId = optId(n.ratedRoleId);
+          if ('dailyChannelId' in n) notify.dailyChannelId = optId(n.dailyChannelId);
+          if ('dailyRoleId' in n) notify.dailyRoleId = optId(n.dailyRoleId);
+          if ('weeklyChannelId' in n) notify.weeklyChannelId = optId(n.weeklyChannelId);
+          if ('weeklyRoleId' in n) notify.weeklyRoleId = optId(n.weeklyRoleId);
+          if ('eventChannelId' in n) notify.eventChannelId = optId(n.eventChannelId);
+          if ('eventRoleId' in n) notify.eventRoleId = optId(n.eventRoleId);
+          notify = await gdNotify.saveNotifyConfig(access.guild.id, notify);
+        }
+
+        res.json({ ok: true, hardest, notify });
+      } catch (err) {
+        logger.error(`Dashboard geometry-dash PUT failed for guild ${req.params.guildId}:`, err);
+        res.status(500).json({ ok: false, error: 'gd_save_failed' });
+      }
+    });
+
     // Quick Setup of the dashboard: the page asked for everything in seven steps and sends the answers at the last one (utils/quickSetup.ts). It makes channels and roles,
     // so it needs Manage Server itself: a role that was only given one page of the dashboard is not enough, and neither is the support mode.
     app.post('/api/dashboard/guild/:guildId/quick-setup', dashboardDatabaseRateLimiter, async (req, res) => {

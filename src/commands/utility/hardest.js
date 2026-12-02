@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.data = exports.guildScoped = exports.registerSlash = exports.HARDEST_PREFIX = void 0;
+exports.refreshPinnedTop = refreshPinnedTop;
 exports.execute = execute;
 exports.handleHardestModal = handleHardestModal;
 exports.handleHardestButton = handleHardestButton;

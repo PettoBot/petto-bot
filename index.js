@@ -55,6 +55,7 @@ const { startForumJob } = require('./src/jobs/forumJob');
 const { startVerifyChecksJob } = require('./src/jobs/verifyChecksJob');
 const { startAfkMentionsJob } = require('./src/jobs/afkMentionsJob');
 const { startFeedsJob } = require('./src/jobs/feedsJob');
+const { startGdNotifier } = require('./src/utils/gdNotifier');
 const music = require('./src/music/node');
 const { startGuildPurgeJob } = require('./src/jobs/guildPurgeJob');
 const { startServer } = require('./src/web/server');
@@ -263,6 +264,7 @@ async function main() {
   if (runsJob('startVerifyChecksJob')) startVerifyChecksJob();
   if (runsJob('startAfkMentionsJob')) startAfkMentionsJob();
   if (runsJob('startFeedsJob')) startFeedsJob(client);
+  if (runsJob('startGdNotifier')) startGdNotifier(client);
   if (runsJob('startGuildPurgeJob')) startGuildPurgeJob(client);
   // The web API (and the SQL bridge in it) and the tunnel belong to the instance that has the database; a worker has neither.
   if (!instanceRole.isWorker()) {
