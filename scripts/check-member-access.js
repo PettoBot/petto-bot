@@ -126,12 +126,11 @@ const EVERYDAY = new Set([
   'server', 'user',
   // /ai (`!ask`, `/ai ask`, `/ai usage`): open to every member on purpose. `ask` has a daily limit for free members inside (scripts/check-ask.js); `usage` only reads.
   'ai',
-  // /gd: Geometry Dash lookups (profile, global rank, search, level-by, dwe).
-  'gd',
 ]);
 // Open at Discord but each subcommand asks for what it needs inside: `MEMBER` is what a plain member may start (everyone, or the author of the ticket, the post or
 // the voice channel; the rest asks for Manage Server or a staff role and refuses a plain member).
 const SELF_GATED = {
+  gd: { MEMBER: ['profile', 'global', 'top-100', 'search', 'level-by', 'dwe', 'link', 'unlink'], why: 'members look up Geometry Dash profiles, levels & link their own account; notify asks for Manage Server' },
   ticket: { MEMBER: ['open', 'close', 'request-close', 'add', 'remove', 'rename', 'transcript', 'claim', 'unclaim', 'reopen', 'delete', 'note', 'priority', 'transfer'], why: 'a member opens and manages their own ticket; the setup is for the staff' },
   forum: { MEMBER: ['lock', 'unlock', 'close', 'reopen', 'solved', 'unsolved', 'rename', 'tag', 'claim', 'unclaim', 'move', 'list'], why: 'the author of a post manages it; the setup is for the staff' },
   form: { MEMBER: [], why: 'forms are managed by Manage Server or the reviewers' },

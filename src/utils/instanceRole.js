@@ -23,6 +23,7 @@ exports.ESSENTIAL_JOBS = new Set(['startActivityStatsJob', 'startVoiceXpJob', 's
 exports.ONE_PER_BOT = new Set([
     'startStatusProbeJob', 'startStatsCategoryJob', 'startGlobalStatsJob', 'startGuildPurgeJob', 'startQuestAlertsJob', 'startRolloutAlertsJob',
     'startPremiumRoleJob', 'startPremiumCleanupJob', 'startPremiumLogJob', 'startPremiumWatchJob', 'startFormCleanupJob', 'startAppealCleanupJob', 'startVerifyChecksJob',
+    'startGdNotifier',
 ]);
 /** The names the perf measurement gives to those jobs (`startGuildPurgeJob` -> `guildPurgeJob`, with a possible `@60s` suffix for a second interval of the same job). */
 const GLOBAL_JOB_NAMES = new Set([...exports.ONE_PER_BOT].map((name) => name.replace(/^start/, '').replace(/^./, (letter) => letter.toLowerCase())));

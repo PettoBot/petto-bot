@@ -609,4 +609,9 @@ module.exports = {
   'cmd.utility.customize.reset.desc': 'Vuelve al aspecto normal de Petto: una cosa o todo.',
   'cmd.utility.customize.reset.opt.field.desc': 'Qué restablecer',
   'cmd.utility.customize.view.desc': 'Muestra cómo está el aspecto de Petto en este servidor.',
+  'cmd.utility.gd.notify.desc': 'Configura alertas automáticas de Geometry Dash (Rated, Daily, Weekly, Event)',
+  'cmd.utility.gd.notify.opt.type.desc': 'Tipo de alerta o ver estado actual',
+  'cmd.utility.gd.notify.opt.channel.desc': 'Canal donde se publicarán las alertas',
+  'cmd.utility.gd.notify.opt.role.desc': 'Rol opcional para mencionar en cada alerta',
+  'cmd.utility.gd.notify.opt.disable.desc': 'Desactiva este tipo de alerta',
 };
