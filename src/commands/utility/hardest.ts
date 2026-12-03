@@ -17,10 +17,240 @@ const gp = require('../../engines/gp') as typeof import('../../engines/gp');
 const hardestDb = require('../../db/gdHardest') as typeof import('../../db/gdHardest');
 const gdLinks = require('../../db/gdLinks') as typeof import('../../db/gdLinks');
 const { EMOJI } = require('../../utils/emojis') as { EMOJI: Record<string, string> };
+const { guildLanguage } = require('../../i18n') as { guildLanguage: (guildId: string) => Promise<string> };
 
 export const HARDEST_PREFIX = 'hardest_';
 const em = gp.gdEmoji;
 const PAGE_SIZE = 5;
+
+type Lang = 'en' | 'es' | 'pt-BR';
+function normLang(raw?: string | null): Lang {
+  if (raw === 'es') return 'es';
+  if (raw === 'pt-BR' || raw === 'pt') return 'pt-BR';
+  return 'en';
+}
+
+const I18N: Record<Lang, {
+  by: string;
+  video: string;
+  screenshot: string;
+  noProof: string;
+  viewAredl: string;
+  proof: string;
+  player: string;
+  level: string;
+  requestId: string;
+  topSubtitle: (levels: number, players: number) => string;
+  noExtremesWithOthers: (n: number) => string;
+  emptyTop: string;
+  topFooter: string;
+  page: string;
+  catSubtitle: (n: number) => string;
+  catEmpty: string;
+  prev: string;
+  next: string;
+  watchVideo: string;
+  viewShot: string;
+  reviewTitle: (isUpdate: boolean) => string;
+  approve: string;
+  reject: string;
+  approvedHeading: string;
+  useSlash: (sub: string) => string;
+  modalTitleNew: string;
+  modalTitleUpdate: string;
+  modalGdUser: string;
+  modalGdUserPh: string;
+  modalLevelId: string;
+  modalLevelIdPh: string;
+  modalProgress: string;
+  modalShot: string;
+  adminOnly: string;
+  channelSet: (id: string) => string;
+  logSet: (id: string) => string;
+  cannotSend: string;
+  topPinned: string;
+  listEmpty: string;
+  notFound: (id: string) => string;
+  deleted: (id: string, name: string) => string;
+  rankUpdated: (name: string, rank: number) => string;
+  resetDone: string;
+  idNumeric: string;
+  levelNotFound: (id: string) => string;
+  unknown: string;
+  addedDirect: (name: string, diff: string) => string;
+  sentToStaff: (name: string, id: string) => string;
+  adminReviewOnly: string;
+  alreadyProcessed: string;
+  statusApproved: (uid: string) => string;
+  statusRejected: (uid: string) => string;
+  lengths: Record<string, string>;
+}> = {
+  en: {
+    by: 'by',
+    video: 'Video',
+    screenshot: 'Screenshot',
+    noProof: 'No proof',
+    viewAredl: 'View on AREDL',
+    proof: 'Proof',
+    player: 'Player',
+    level: 'Level',
+    requestId: 'Request ID',
+    topSubtitle: (l, p) => `Official Geometry Dash record ranking · **${l}** levels · **${p}** players`,
+    noExtremesWithOthers: (n) => `No **Extreme Demons** recorded yet, but there are **${n}** record(s) in other difficulties.\nUse the buttons below to browse each category.`,
+    emptyTop: 'No records on the Hardest List yet. Be the first with `/hardest enviar`!',
+    topFooter: '-# Use `/hardest enviar` to submit your record or `/hardest update` to update it · Browse by difficulty:',
+    page: 'Page',
+    catSubtitle: (n) => `${n} level(s) recorded in this category.`,
+    catEmpty: 'No entries in this category yet.',
+    prev: 'Previous',
+    next: 'Next',
+    watchVideo: 'Watch video',
+    viewShot: 'View screenshot',
+    reviewTitle: (u) => `New Hardest submission · ${u ? 'Update' : 'New entry'}`,
+    approve: 'Approve',
+    reject: 'Reject',
+    approvedHeading: 'New record approved on the Hardest List!',
+    useSlash: (sub) => `Use \`/hardest ${sub}\` as a slash command to open the form.`,
+    modalTitleNew: 'Submit to the Hardest List',
+    modalTitleUpdate: 'Update your Hardest',
+    modalGdUser: 'Your Geometry Dash username',
+    modalGdUserPh: 'e.g. Riot',
+    modalLevelId: 'Geometry Dash Level ID',
+    modalLevelIdPh: 'e.g. 105219046',
+    modalProgress: 'Video / proof URL (optional)',
+    modalShot: 'Screenshot URL (optional)',
+    adminOnly: 'Only administrators can use this subcommand.',
+    channelSet: (id) => `Announcements channel set to <#${id}>.`,
+    logSet: (id) => `Staff review channel set to <#${id}>.`,
+    cannotSend: 'Could not send the message in this channel.',
+    topPinned: 'Top Hardest List pinned and sorted with **GP1 Engine**.',
+    listEmpty: 'The Hardest List is empty.',
+    notFound: (id) => `No entry found with ID \`${id}\`.`,
+    deleted: (id, name) => `Entry \`${id}\` (**${name}**) deleted.`,
+    rankUpdated: (name, rank) => `**${name}** updated to **#${rank} AREDL**.`,
+    resetDone: 'Hardest List reset.',
+    idNumeric: 'The level ID must contain only numbers.',
+    levelNotFound: (id) => `Could not find level \`${id}\` in Geometry Dash.`,
+    unknown: 'Unknown',
+    addedDirect: (name, diff) => `**${name}** (${diff}) added to the Hardest List.`,
+    sentToStaff: (name, id) => `Your submission for **${name}** (\`${id}\`) was sent to staff for review.`,
+    adminReviewOnly: 'Only administrators can review submissions.',
+    alreadyProcessed: 'That submission was already processed.',
+    statusApproved: (uid) => `**Approved** by <@${uid}>.`,
+    statusRejected: (uid) => `**Rejected** by <@${uid}>.`,
+    lengths: { Tiny: 'Tiny', Short: 'Short', Medium: 'Medium', Long: 'Long', XL: 'XL', Platformer: 'Platformer' },
+  },
+  es: {
+    by: 'por',
+    video: 'Video',
+    screenshot: 'Captura',
+    noProof: 'Sin prueba',
+    viewAredl: 'Ver en AREDL',
+    proof: 'Prueba',
+    player: 'Jugador',
+    level: 'Nivel',
+    requestId: 'ID de solicitud',
+    topSubtitle: (l, p) => `Ranking oficial de récords de Geometry Dash · **${l}** niveles · **${p}** jugadores`,
+    noExtremesWithOthers: (n) => `Todavía no hay **Extreme Demons** registrados, pero hay **${n}** récord(s) en otras dificultades.\nPulsa los botones de abajo para explorar cada categoría.`,
+    emptyTop: 'Todavía no hay récords registrados en la Hardest List. ¡Sé el primero con `/hardest enviar`!',
+    topFooter: '-# Usa `/hardest enviar` para registrar tu récord o `/hardest update` para actualizarlo · Explora por dificultad:',
+    page: 'Página',
+    catSubtitle: (n) => `${n} nivel(es) registrado(s) en esta categoría.`,
+    catEmpty: 'No hay entradas en esta categoría todavía.',
+    prev: 'Anterior',
+    next: 'Siguiente',
+    watchVideo: 'Ver video',
+    viewShot: 'Ver captura',
+    reviewTitle: (u) => `Nueva solicitud de Hardest · ${u ? 'Actualización' : 'Nuevo envío'}`,
+    approve: 'Aprobar',
+    reject: 'Rechazar',
+    approvedHeading: '¡Nuevo récord aprobado en la Hardest List!',
+    useSlash: (sub) => `Usa \`/hardest ${sub}\` como comando slash para abrir el formulario.`,
+    modalTitleNew: 'Enviar a la Hardest List',
+    modalTitleUpdate: 'Actualizar tu Hardest',
+    modalGdUser: 'Tu usuario en Geometry Dash',
+    modalGdUserPh: 'Ej: Riot',
+    modalLevelId: 'ID del nivel en Geometry Dash',
+    modalLevelIdPh: 'Ej: 105219046',
+    modalProgress: 'Enlace del video / prueba (opcional)',
+    modalShot: 'Enlace de captura (opcional)',
+    adminOnly: 'Solo administradores pueden usar este subcomando.',
+    channelSet: (id) => `Canal de anuncios configurado en <#${id}>.`,
+    logSet: (id) => `Canal de revisión del staff configurado en <#${id}>.`,
+    cannotSend: 'No pude enviar el mensaje en este canal.',
+    topPinned: 'Top Hardest List fijado y ordenado con **Motor GP1**.',
+    listEmpty: 'La Hardest List está vacía.',
+    notFound: (id) => `No se encontró una entrada con ID \`${id}\`.`,
+    deleted: (id, name) => `Entrada \`${id}\` (**${name}**) eliminada.`,
+    rankUpdated: (name, rank) => `**${name}** actualizado a **#${rank} AREDL**.`,
+    resetDone: 'Hardest List reiniciada.',
+    idNumeric: 'El ID del nivel debe ser solo números.',
+    levelNotFound: (id) => `No encontré el nivel \`${id}\` en Geometry Dash.`,
+    unknown: 'Desconocido',
+    addedDirect: (name, diff) => `**${name}** (${diff}) añadido a la Hardest List.`,
+    sentToStaff: (name, id) => `Tu solicitud para **${name}** (\`${id}\`) fue enviada al staff para revisión.`,
+    adminReviewOnly: 'Solo administradores pueden revisar solicitudes.',
+    alreadyProcessed: 'Esa solicitud ya fue procesada.',
+    statusApproved: (uid) => `**Aprobada** por <@${uid}>.`,
+    statusRejected: (uid) => `**Rechazada** por <@${uid}>.`,
+    lengths: { Tiny: 'Muy corto', Short: 'Corto', Medium: 'Medio', Long: 'Largo', XL: 'XL', Platformer: 'Platformer' },
+  },
+  'pt-BR': {
+    by: 'por',
+    video: 'Vídeo',
+    screenshot: 'Captura',
+    noProof: 'Sem prova',
+    viewAredl: 'Ver na AREDL',
+    proof: 'Prova',
+    player: 'Jogador',
+    level: 'Nível',
+    requestId: 'ID da solicitação',
+    topSubtitle: (l, p) => `Ranking oficial de recordes de Geometry Dash · **${l}** níveis · **${p}** jogadores`,
+    noExtremesWithOthers: (n) => `Ainda não há **Extreme Demons** registrados, mas há **${n}** recorde(s) em outras dificuldades.\nUse os botões abaixo para explorar cada categoria.`,
+    emptyTop: 'Ainda não há recordes na Hardest List. Seja o primeiro com `/hardest enviar`!',
+    topFooter: '-# Use `/hardest enviar` para enviar seu recorde ou `/hardest update` para atualizar · Explore por dificuldade:',
+    page: 'Página',
+    catSubtitle: (n) => `${n} nível(is) registrado(s) nesta categoria.`,
+    catEmpty: 'Nenhuma entrada nesta categoria ainda.',
+    prev: 'Anterior',
+    next: 'Próxima',
+    watchVideo: 'Ver vídeo',
+    viewShot: 'Ver captura',
+    reviewTitle: (u) => `Nova solicitação de Hardest · ${u ? 'Atualização' : 'Novo envio'}`,
+    approve: 'Aprovar',
+    reject: 'Rejeitar',
+    approvedHeading: 'Novo recorde aprovado na Hardest List!',
+    useSlash: (sub) => `Use \`/hardest ${sub}\` como comando slash para abrir o formulário.`,
+    modalTitleNew: 'Enviar para a Hardest List',
+    modalTitleUpdate: 'Atualizar seu Hardest',
+    modalGdUser: 'Seu usuário no Geometry Dash',
+    modalGdUserPh: 'Ex: Riot',
+    modalLevelId: 'ID do nível no Geometry Dash',
+    modalLevelIdPh: 'Ex: 105219046',
+    modalProgress: 'Link do vídeo / prova (opcional)',
+    modalShot: 'Link da captura (opcional)',
+    adminOnly: 'Apenas administradores podem usar este subcomando.',
+    channelSet: (id) => `Canal de anúncios definido para <#${id}>.`,
+    logSet: (id) => `Canal de revisão da staff definido para <#${id}>.`,
+    cannotSend: 'Não foi possível enviar a mensagem neste canal.',
+    topPinned: 'Top Hardest List fixado e ordenado com o **Motor GP1**.',
+    listEmpty: 'A Hardest List está vazia.',
+    notFound: (id) => `Nenhuma entrada encontrada com o ID \`${id}\`.`,
+    deleted: (id, name) => `Entrada \`${id}\` (**${name}**) removida.`,
+    rankUpdated: (name, rank) => `**${name}** atualizado para **#${rank} AREDL**.`,
+    resetDone: 'Hardest List reiniciada.',
+    idNumeric: 'O ID do nível deve conter apenas números.',
+    levelNotFound: (id) => `Não encontrei o nível \`${id}\` no Geometry Dash.`,
+    unknown: 'Desconhecido',
+    addedDirect: (name, diff) => `**${name}** (${diff}) adicionado à Hardest List.`,
+    sentToStaff: (name, id) => `Sua solicitação para **${name}** (\`${id}\`) foi enviada à staff para revisão.`,
+    adminReviewOnly: 'Apenas administradores podem revisar solicitações.',
+    alreadyProcessed: 'Essa solicitação já foi processada.',
+    statusApproved: (uid) => `**Aprovada** por <@${uid}>.`,
+    statusRejected: (uid) => `**Rejeitada** por <@${uid}>.`,
+    lengths: { Tiny: 'Muito curto', Short: 'Curto', Medium: 'Médio', Long: 'Longo', XL: 'XL', Platformer: 'Platformer' },
+  },
+};
 
 const DIFF_LABELS: Record<string, string> = {
   'Extreme Demon': 'EXTREME DEMONS',
@@ -38,10 +268,6 @@ const KEY_TO_DIFF: Record<string, string> = {
   easy: 'Easy Demon',
 };
 
-const LENGTH_ES: Record<string, string> = {
-  Tiny: 'Muy corto', Short: 'Corto', Medium: 'Medio', Long: 'Largo', XL: 'XL', Platformer: 'Platformer',
-};
-
 interface GroupedHardest extends HardestEntry {
   users: Array<{ user_id: string; gd_username: string; progress_url: string | null; screenshot_url: string | null; id: string }>;
 }
@@ -57,11 +283,12 @@ function groupAndSort(entries: HardestEntry[]): GroupedHardest[] {
   return [...map.values()].sort((a, b) => gp.compareHardest(a, b));
 }
 
-function formatProofLinks(progressUrl: string | null, screenshotUrl: string | null): string {
+function formatProofLinks(progressUrl: string | null, screenshotUrl: string | null, lang: Lang): string {
+  const s = I18N[lang];
   const parts: string[] = [];
-  if (progressUrl) parts.push(`[Video](<${progressUrl}>)`);
-  if (screenshotUrl) parts.push(`[Captura](<${screenshotUrl}>)`);
-  return parts.join(' · ') || 'Sin prueba';
+  if (progressUrl) parts.push(`[${s.video}](<${progressUrl}>)`);
+  if (screenshotUrl) parts.push(`[${s.screenshot}](<${screenshotUrl}>)`);
+  return parts.join(' · ') || s.noProof;
 }
 
 function fmtCompact(n: unknown): string {
@@ -72,27 +299,28 @@ function fmtCompact(n: unknown): string {
   return String(v).padStart(7);
 }
 
-function formatEntryLine(entry: GroupedHardest, pos: number, isHero = false): string {
+function formatEntryLine(entry: GroupedHardest, pos: number, lang: Lang, isHero = false): string {
+  const s = I18N[lang];
   const medal = pos === 1 ? em('top1') : pos === 2 ? em('top2') : pos === 3 ? em('top3') : `**#${pos}**`;
-  const dur = LENGTH_ES[entry.length] || entry.length || '?';
+  const dur = s.lengths[entry.length] || entry.length || '?';
   const mentions = entry.users.map((u) => `<@${u.user_id}>${u.gd_username ? ` \`${u.gd_username}\`` : ''}`).join(' | ');
-  const links = entry.users.map((u) => formatProofLinks(u.progress_url, u.screenshot_url)).join(' | ');
+  const links = entry.users.map((u) => formatProofLinks(u.progress_url, u.screenshot_url, lang)).join(' | ');
   const aredl = entry.difficulty === 'Extreme Demon'
-    ? `${em('extremedemon')} [${entry.aredl_rank != null ? `**#${entry.aredl_rank} AREDL**` : 'Ver en AREDL'}](<https://aredl.net/list/${entry.level_id}>)`
+    ? `${em('extremedemon')} [${entry.aredl_rank != null ? `**#${entry.aredl_rank} AREDL**` : s.viewAredl}](<https://aredl.net/list/${entry.level_id}>)`
     : null;
   if (isHero) {
     const dl = Number(entry.downloads || 0).toLocaleString('en-US').padStart(11);
     const lk = Number(entry.likes || 0).toLocaleString('en-US').padStart(11);
     return [
-      `### ${medal} __${entry.level_name}__ por ${entry.level_author}`,
+      `### ${medal} __${entry.level_name}__ ${s.by} ${entry.level_author}`,
       `${em('gdprofile')} ${mentions}`,
       `${em('download')} \`\`${dl}\`\`  ${em('like')} \`\`${lk}\`\``,
       `${em('clock')} \`\`${dur.padStart(11)}\`\`  ${em('info')} ID: \`${entry.level_id}\``,
-      [aredl, `**Prueba:** ${links}`].filter(Boolean).join('  ·  '),
+      [aredl, `**${s.proof}:** ${links}`].filter(Boolean).join('  ·  '),
     ].join('\n');
   }
   return [
-    `${medal} **__${entry.level_name}__** por ${entry.level_author}`,
+    `${medal} **__${entry.level_name}__** ${s.by} ${entry.level_author}`,
     `${em('gdprofile')} ${mentions} · ${links}`,
     `${em('download')} \`${fmtCompact(entry.downloads)}\`  ${em('like')} \`${fmtCompact(entry.likes)}\`  ${em('clock')} ${dur}`,
     [aredl, `**ID:** \`${entry.level_id}\``].filter(Boolean).join(' · '),
@@ -124,7 +352,8 @@ function headerBlock(content: string, iconUrl?: string) {
   return { type: 10, content };
 }
 
-async function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: string) {
+async function buildTopPayload(entries: HardestEntry[], guildName: string, lang: Lang, iconUrl?: string) {
+  const s = I18N[lang];
   const extremes = groupAndSort(entries.filter((e) => e.difficulty === 'Extreme Demon')).slice(0, 5);
   const allGrouped = groupAndSort(entries);
   const totalUnique = allGrouped.length;
@@ -135,7 +364,7 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `### ${em('extremedemon')} ${guildName.toUpperCase()} - HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`,
+      `### ${em('extremedemon')} ${guildName.toUpperCase()} - HARDEST LIST\n-# ${s.topSubtitle(totalUnique, totalPlayers)}`,
       iconUrl,
     ),
     { type: 14, divider: true, spacing: 2 },
@@ -149,9 +378,7 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
     }
     inner.push({
       type: 10,
-      content: totalUnique > 0
-        ? `Todavía no hay **Extreme Demons** registrados, pero hay **${totalUnique}** récord(s) en otras dificultades.\nPulsa los botones de abajo para explorar cada categoría.`
-        : 'Todavía no hay récords registrados en la Hardest List. ¡Sé el primero con `/hardest enviar`!',
+      content: totalUnique > 0 ? s.noExtremesWithOthers(totalUnique) : s.emptyTop,
     });
   } else {
     const top1 = extremes[0];
@@ -165,13 +392,13 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
       inner.push({
         type: 9,
         accessory: { type: 11, media: { url: 'attachment://hardest_top1_player.png' }, description: null, spoiler: false },
-        components: [{ type: 10, content: formatEntryLine(top1, 1, true) }],
+        components: [{ type: 10, content: formatEntryLine(top1, 1, lang, true) }],
       });
     } else {
       inner.push({
         type: 9,
         accessory: { type: 11, media: { url: gp.buildDiffIconUrl(top1) }, description: null, spoiler: false },
-        components: [{ type: 10, content: formatEntryLine(top1, 1, true) }],
+        components: [{ type: 10, content: formatEntryLine(top1, 1, lang, true) }],
       });
     }
 
@@ -181,7 +408,7 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
         inner.push({
           type: 9,
           accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
-          components: [{ type: 10, content: formatEntryLine(entry, idx + 2, false) }],
+          components: [{ type: 10, content: formatEntryLine(entry, idx + 2, lang, false) }],
         });
         if (idx < extremes.length - 2) inner.push({ type: 14, divider: true, spacing: 1 });
       });
@@ -189,7 +416,7 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
   }
 
   inner.push({ type: 14, divider: true, spacing: 2 });
-  inner.push({ type: 10, content: '-# Usa `/hardest enviar` para registrar tu récord o `/hardest update` para actualizarlo · Explora por dificultad:' });
+  inner.push({ type: 10, content: s.topFooter });
   inner.push(buildDiffButtonsRow(entries));
 
   return {
@@ -200,7 +427,8 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
   };
 }
 
-async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: number, iconUrl?: string) {
+async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: number, lang: Lang, iconUrl?: string) {
+  const s = I18N[lang];
   const diff = KEY_TO_DIFF[diffKey] || 'Extreme Demon';
   const sorted = groupAndSort(entries.filter((e) => e.difficulty === diff));
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
@@ -210,14 +438,14 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `### ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` - Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`,
+      `### ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` - ${s.page} ${cur + 1}/${totalPages}` : ''}\n-# ${s.catSubtitle(sorted.length)}`,
       iconUrl,
     ),
     { type: 14, divider: true, spacing: 2 },
   ];
 
   if (!slice.length) {
-    inner.push({ type: 10, content: 'No hay entradas en esta categoría todavía.' });
+    inner.push({ type: 10, content: s.catEmpty });
   } else {
     if (cur === 0 && slice[0]) {
       const visuals = await fetchEntryVisuals(slice[0]).catch(() => ({ bannerBuf: null, playerBuf: null }));
@@ -232,7 +460,7 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
       inner.push({
         type: 9,
         accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
-        components: [{ type: 10, content: formatEntryLine(entry, pos, pos === 1) }],
+        components: [{ type: 10, content: formatEntryLine(entry, pos, lang, pos === 1) }],
       });
       if (i < slice.length - 1) inner.push({ type: 14, divider: true, spacing: 1 });
     });
@@ -240,8 +468,8 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
 
   if (totalPages > 1) {
     const btns: any[] = [
-      { type: 2, style: 2, label: '◀ Anterior', custom_id: `hardest_page:${diffKey}:${Math.max(0, cur - 1)}`, disabled: cur === 0 },
-      { type: 2, style: 2, label: 'Siguiente ▶', custom_id: `hardest_page:${diffKey}:${Math.min(totalPages - 1, cur + 1)}`, disabled: cur >= totalPages - 1 },
+      { type: 2, style: 2, label: `◀ ${s.prev}`, custom_id: `hardest_page:${diffKey}:${Math.max(0, cur - 1)}`, disabled: cur === 0 },
+      { type: 2, style: 2, label: `${s.next} ▶`, custom_id: `hardest_page:${diffKey}:${Math.min(totalPages - 1, cur + 1)}`, disabled: cur >= totalPages - 1 },
     ];
     inner.push({ type: 14, divider: true, spacing: 1 });
     inner.push({ type: 1, components: btns });
@@ -256,9 +484,10 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
 }
 
 async function fetchEntryVisuals(entry: HardestEntry): Promise<{ bannerBuf: Buffer | null; playerBuf: Buffer | null }> {
+  const levelForBanner = { ...entry, name: entry.level_name, author: entry.level_author };
   const [bannerBuf, playerBuf] = await Promise.all([
     gp.fetchThumbUrl(entry.level_id)
-      .then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(entry, u).catch(() => null) : null))
+      .then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(levelForBanner, u).catch(() => null) : null))
       .catch(() => null),
     entry.gd_username
       ? gp.fetchGDProfile(entry.gd_username).then((p) => (p ? gp.renderThumbIconBuffer(p).catch(() => null) : null)).catch(() => null)
@@ -267,40 +496,43 @@ async function fetchEntryVisuals(entry: HardestEntry): Promise<{ bannerBuf: Buff
   return { bannerBuf, playerBuf };
 }
 
-function proofLinkButtons(progressUrl: string | null, screenshotUrl: string | null): any[] {
+function proofLinkButtons(progressUrl: string | null, screenshotUrl: string | null, lang: Lang): any[] {
+  const s = I18N[lang];
   const btns: any[] = [];
   if (progressUrl && /^https?:\/\//i.test(progressUrl)) {
-    btns.push({ type: 2, style: 5, label: 'Ver video', url: progressUrl });
+    btns.push({ type: 2, style: 5, label: s.watchVideo, url: progressUrl });
   }
   if (screenshotUrl && /^https?:\/\//i.test(screenshotUrl)) {
-    btns.push({ type: 2, style: 5, label: 'Ver captura', url: screenshotUrl });
+    btns.push({ type: 2, style: 5, label: s.viewShot, url: screenshotUrl });
   }
   return btns;
 }
 
 async function buildReviewPayload(
   entry: HardestEntry & { isUpdate?: boolean },
+  lang: Lang,
   statusLine?: string,
 ) {
+  const s = I18N[lang];
   const { bannerBuf, playerBuf } = statusLine
     ? { bannerBuf: null, playerBuf: null }
     : await fetchEntryVisuals(entry);
 
-  const dur = LENGTH_ES[entry.length] || entry.length || '?';
+  const dur = s.lengths[entry.length] || entry.length || '?';
   const aredl = entry.aredl_rank ? ` · **#${entry.aredl_rank} AREDL**` : '';
-  const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url);
+  const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url, lang);
   const details = [
-    `### __${entry.level_name}__ por ${entry.level_author}`,
-    `${em('gdprofile')} **Jugador:** <@${entry.user_id}> (\`${entry.gd_username}\`)`,
-    `${em('info')} **Nivel:** \`${entry.level_id}\` · **${entry.difficulty}**${aredl}`,
+    `### __${entry.level_name}__ ${s.by} ${entry.level_author}`,
+    `${em('gdprofile')} **${s.player}:** <@${entry.user_id}> (\`${entry.gd_username}\`)`,
+    `${em('info')} **${s.level}:** \`${entry.level_id}\` · **${entry.difficulty}**${aredl}`,
     `${em('clock')} ${dur}  ·  ${em('download')} ${Number(entry.downloads || 0).toLocaleString('en-US')}  ·  ${em('like')} ${Number(entry.likes || 0).toLocaleString('en-US')}`,
-    !linkBtns.length ? `**Prueba:** Sin prueba` : null,
-    `-# ID de solicitud: \`${entry.id}\``,
+    !linkBtns.length ? `**${s.proof}:** ${s.noProof}` : null,
+    `-# ${s.requestId}: \`${entry.id}\``,
   ].filter(Boolean).join('\n');
 
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
-    { type: 10, content: `### ${em('extremedemon')} Nueva solicitud de Hardest · ${entry.isUpdate ? 'Actualización' : 'Nuevo envío'}` },
+    { type: 10, content: `### ${em('extremedemon')} ${s.reviewTitle(Boolean(entry.isUpdate))}` },
     { type: 14, divider: true, spacing: 1 },
   ];
 
@@ -335,8 +567,8 @@ async function buildReviewPayload(
     inner.push({
       type: 1,
       components: [
-        { type: 2, style: 3, custom_id: `hardest_approve:${entry.id}`, label: 'Aprobar' },
-        { type: 2, style: 4, custom_id: `hardest_reject:${entry.id}`, label: 'Rechazar' },
+        { type: 2, style: 3, custom_id: `hardest_approve:${entry.id}`, label: s.approve },
+        { type: 2, style: 4, custom_id: `hardest_reject:${entry.id}`, label: s.reject },
         ...linkBtns,
       ],
     });
@@ -350,19 +582,20 @@ async function buildReviewPayload(
   };
 }
 
-async function buildApprovedAnnouncementPayload(entry: HardestEntry) {
+async function buildApprovedAnnouncementPayload(entry: HardestEntry, lang: Lang) {
+  const s = I18N[lang];
   const { bannerBuf, playerBuf } = await fetchEntryVisuals(entry);
   const aredl = entry.aredl_rank ? ` · **#${entry.aredl_rank} AREDL**` : '';
-  const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url);
+  const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url, lang);
   const details = [
-    `### __${entry.level_name}__ por ${entry.level_author}`,
+    `### __${entry.level_name}__ ${s.by} ${entry.level_author}`,
     `${em('gdprofile')} <@${entry.user_id}> (\`${entry.gd_username}\`)`,
     `${em('info')} **Level ID:** \`${entry.level_id}\` · **${entry.difficulty}**${aredl}`,
   ].join('\n');
 
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
-    { type: 10, content: `### ${em('top1')} ¡Nuevo récord aprobado en la Hardest List!` },
+    { type: 10, content: `### ${em('top1')} ${s.approvedHeading}` },
     { type: 14, divider: true, spacing: 1 },
   ];
   if (bannerBuf) {
@@ -403,7 +636,8 @@ export async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promis
   if (!ch || !('messages' in ch)) return;
   const msg = await (ch as any).messages.fetch(cfg.topMessageId).catch(() => null);
   if (!msg) return;
-  const payload = await buildTopPayload(cfg.entries, guild.name, guild.iconURL({ size: 128 }) || undefined);
+  const lang = normLang(await guildLanguage(guild.id).catch(() => 'en'));
+  const payload = await buildTopPayload(cfg.entries, guild.name, lang, guild.iconURL({ size: 128 }) || undefined);
   await msg.edit(payload).catch(() => {});
 }
 
@@ -445,35 +679,37 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!interaction.guild) return;
   const sub = interaction.options.getSubcommand();
   const guildId = interaction.guild.id;
+  const lang = normLang(await guildLanguage(guildId).catch(() => 'en'));
+  const s = I18N[lang];
 
   if (sub === 'enviar' || sub === 'update') {
     if (typeof interaction.showModal !== 'function') {
-      await interaction.reply({ content: `${EMOJI.INFO} Usa \`/hardest ${sub}\` como comando slash para abrir el formulario.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: `${EMOJI.INFO} ${s.useSlash(sub)}`, flags: MessageFlags.Ephemeral });
       return;
     }
     const linked = await gdLinks.getLinkByDiscord(interaction.user.id).catch(() => null);
     const gdInput = new TextInputBuilder()
       .setCustomId('gd_username')
-      .setLabel('Tu usuario en Geometry Dash')
+      .setLabel(s.modalGdUser)
       .setStyle(TextInputStyle.Short)
-      .setPlaceholder('Ej: Riot')
+      .setPlaceholder(s.modalGdUserPh)
       .setRequired(true)
       .setMaxLength(50);
     if (linked?.gdUsername) gdInput.setValue(linked.gdUsername);
 
     const modal = new ModalBuilder()
       .setCustomId(sub === 'enviar' ? 'hardest_submit_new' : 'hardest_submit_update')
-      .setTitle(sub === 'enviar' ? 'Enviar a la Hardest List' : 'Actualizar tu Hardest');
+      .setTitle(sub === 'enviar' ? s.modalTitleNew : s.modalTitleUpdate);
     modal.addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('level_id').setLabel('ID del nivel en Geometry Dash').setStyle(TextInputStyle.Short).setPlaceholder('Ej: 105219046').setRequired(true).setMaxLength(12),
+        new TextInputBuilder().setCustomId('level_id').setLabel(s.modalLevelId).setStyle(TextInputStyle.Short).setPlaceholder(s.modalLevelIdPh).setRequired(true).setMaxLength(12),
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(gdInput),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('progress_url').setLabel('Enlace del video / prueba (opcional)').setStyle(TextInputStyle.Short).setPlaceholder('https://youtu.be/...').setRequired(false).setMaxLength(200),
+        new TextInputBuilder().setCustomId('progress_url').setLabel(s.modalProgress).setStyle(TextInputStyle.Short).setPlaceholder('https://youtu.be/...').setRequired(false).setMaxLength(200),
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('screenshot_url').setLabel('Enlace de captura (opcional)').setStyle(TextInputStyle.Short).setPlaceholder('https://...').setRequired(false).setMaxLength(200),
+        new TextInputBuilder().setCustomId('screenshot_url').setLabel(s.modalShot).setStyle(TextInputStyle.Short).setPlaceholder('https://...').setRequired(false).setMaxLength(200),
       ),
     );
     await interaction.showModal(modal);
@@ -485,7 +721,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     || (interaction.member as any)?.permissions?.has?.(PermissionFlagsBits.Administrator),
   );
   if (!canManage) {
-    await interaction.reply({ content: `${EMOJI.DENY} Solo administradores pueden usar este subcomando.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.DENY} ${s.adminOnly}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -495,7 +731,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const ch = interaction.options.getChannel('canal', true);
     cfg.channelId = ch.id;
     await hardestDb.saveHardestConfig(guildId, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} Canal de anuncios configurado en <#${ch.id}>.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.channelSet(ch.id)}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -503,28 +739,28 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const ch = interaction.options.getChannel('canal', true);
     cfg.logChannelId = ch.id;
     await hardestDb.saveHardestConfig(guildId, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} Canal de revisión del staff configurado en <#${ch.id}>.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.logSet(ch.id)}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
   if (sub === 'topmsg') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const payload = await buildTopPayload(cfg.entries, interaction.guild.name, interaction.guild.iconURL({ size: 128 }) || undefined);
+    const payload = await buildTopPayload(cfg.entries, interaction.guild.name, lang, interaction.guild.iconURL({ size: 128 }) || undefined);
     const posted = await (interaction.channel as any)?.send(payload).catch(() => null);
     if (!posted) {
-      await interaction.editReply({ content: `${EMOJI.DENY} No pude enviar el mensaje en este canal.` });
+      await interaction.editReply({ content: `${EMOJI.DENY} ${s.cannotSend}` });
       return;
     }
     cfg.topChannelId = interaction.channelId;
     cfg.topMessageId = posted.id;
     await hardestDb.saveHardestConfig(guildId, cfg);
-    await interaction.editReply({ content: `${EMOJI.APPROVE} Top Hardest List fijado y ordenado con **Motor GP1**.` });
+    await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.topPinned}` });
     return;
   }
 
   if (sub === 'list') {
     if (!cfg.entries.length) {
-      await interaction.reply({ content: 'La Hardest List está vacía.', flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: s.listEmpty, flags: MessageFlags.Ephemeral });
       return;
     }
     const sorted = groupAndSort(cfg.entries);
@@ -537,13 +773,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const id = interaction.options.getString('id', true);
     const idx = cfg.entries.findIndex((e) => e.id === id);
     if (idx === -1) {
-      await interaction.reply({ content: `${EMOJI.DENY} No se encontró una entrada con ID \`${id}\`.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: MessageFlags.Ephemeral });
       return;
     }
     const [removed] = cfg.entries.splice(idx, 1);
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} Entrada \`${id}\` (**${removed.level_name}**) eliminada.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.deleted(id, removed.level_name)}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -552,13 +788,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const rank = interaction.options.getInteger('rank', true);
     const entry = cfg.entries.find((e) => e.id === id);
     if (!entry) {
-      await interaction.reply({ content: `${EMOJI.DENY} No se encontró una entrada con ID \`${id}\`.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: MessageFlags.Ephemeral });
       return;
     }
     entry.aredl_rank = rank;
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} **${entry.level_name}** actualizado a **#${rank} AREDL**.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.rankUpdated(entry.level_name, rank)}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -567,7 +803,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     cfg.pending = {};
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} Hardest List reiniciada.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.resetDone}`, flags: MessageFlags.Ephemeral });
   }
 }
 
@@ -576,6 +812,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 export async function handleHardestModal(interaction: ModalSubmitInteraction): Promise<void> {
   if (!interaction.inGuild() || !interaction.guild) return;
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const lang = normLang(await guildLanguage(interaction.guild.id).catch(() => 'en'));
+  const s = I18N[lang];
 
   const isUpdate = interaction.customId === 'hardest_submit_update';
   const levelIdRaw = interaction.fields.getTextInputValue('level_id').trim();
@@ -584,14 +822,14 @@ export async function handleHardestModal(interaction: ModalSubmitInteraction): P
   const screenshotUrl = interaction.fields.getTextInputValue('screenshot_url').trim() || null;
 
   if (!/^\d{1,12}$/.test(levelIdRaw)) {
-    await interaction.editReply({ content: `${EMOJI.DENY} El ID del nivel debe ser solo números.` });
+    await interaction.editReply({ content: `${EMOJI.DENY} ${s.idNumeric}` });
     return;
   }
 
   const levels = await gp.searchGDLevels(levelIdRaw, { count: 1 });
   const level = levels[0];
   if (!level) {
-    await interaction.editReply({ content: `${EMOJI.DENY} No encontré el nivel \`${levelIdRaw}\` en Geometry Dash.` });
+    await interaction.editReply({ content: `${EMOJI.DENY} ${s.levelNotFound(levelIdRaw)}` });
     return;
   }
 
@@ -605,7 +843,7 @@ export async function handleHardestModal(interaction: ModalSubmitInteraction): P
     progress_url: progressUrl,
     screenshot_url: screenshotUrl,
     level_name: String(level.name),
-    level_author: String(level.author || 'Desconocido'),
+    level_author: String(level.author || s.unknown),
     difficulty: String(level.difficulty || 'NA'),
     stars: Number(level.stars || 0),
     coins: Number(level.coins || 0),
@@ -628,7 +866,7 @@ export async function handleHardestModal(interaction: ModalSubmitInteraction): P
     cfg.entries.push(entry);
     await hardestDb.saveHardestConfig(interaction.guild.id, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.editReply({ content: `${EMOJI.APPROVE} **${entry.level_name}** (${entry.difficulty}) añadido a la Hardest List.` });
+    await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.addedDirect(entry.level_name, entry.difficulty)}` });
     return;
   }
 
@@ -637,22 +875,24 @@ export async function handleHardestModal(interaction: ModalSubmitInteraction): P
 
   const logCh = await interaction.guild.channels.fetch(cfg.logChannelId).catch(() => null);
   if (logCh && 'send' in logCh) {
-    const reviewPayload = await buildReviewPayload(entry);
+    const reviewPayload = await buildReviewPayload(entry, lang);
     await (logCh as any).send(reviewPayload).catch(() => {});
   }
 
-  await interaction.editReply({ content: `${EMOJI.APPROVE} Tu solicitud para **${entry.level_name}** (\`${entryId}\`) fue enviada al staff para revisión.` });
+  await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.sentToStaff(entry.level_name, entryId)}` });
 }
 
 export async function handleHardestButton(interaction: ButtonInteraction): Promise<void> {
   if (!interaction.inGuild() || !interaction.guild) return;
   const id = interaction.customId;
+  const lang = normLang(await guildLanguage(interaction.guild.id).catch(() => 'en'));
+  const s = I18N[lang];
   const cfg = await hardestDb.getHardestConfig(interaction.guild.id);
 
   if (id.startsWith('hardest_diff:')) {
     const [, diffKey, pageRaw] = id.split(':');
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
+    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, lang, interaction.guild.iconURL({ size: 128 }) || undefined);
     await interaction.editReply({ components: payload.components, files: payload.files, flags: MessageFlags.IsComponentsV2 } as any);
     return;
   }
@@ -660,21 +900,21 @@ export async function handleHardestButton(interaction: ButtonInteraction): Promi
   if (id.startsWith('hardest_page:')) {
     const [, diffKey, pageRaw] = id.split(':');
     await interaction.deferUpdate();
-    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
+    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, lang, interaction.guild.iconURL({ size: 128 }) || undefined);
     await interaction.editReply({ components: payload.components, files: payload.files } as any);
     return;
   }
 
   if (id.startsWith('hardest_approve:') || id.startsWith('hardest_reject:')) {
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-      await interaction.reply({ content: `${EMOJI.DENY} Solo administradores pueden revisar solicitudes.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: `${EMOJI.DENY} ${s.adminReviewOnly}`, flags: MessageFlags.Ephemeral });
       return;
     }
     const approved = id.startsWith('hardest_approve:');
     const entryId = id.split(':')[1];
     const pending = cfg.pending[entryId];
     if (!pending) {
-      await interaction.reply({ content: `${EMOJI.DENY} Esa solicitud ya fue procesada.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: `${EMOJI.DENY} ${s.alreadyProcessed}`, flags: MessageFlags.Ephemeral });
       return;
     }
     await interaction.deferUpdate();
@@ -690,13 +930,13 @@ export async function handleHardestButton(interaction: ButtonInteraction): Promi
       if (cfg.channelId) {
         const ch = await interaction.guild.channels.fetch(cfg.channelId).catch(() => null);
         if (ch && 'send' in ch) {
-          const announcePayload = await buildApprovedAnnouncementPayload(pending);
+          const announcePayload = await buildApprovedAnnouncementPayload(pending, lang);
           await (ch as any).send(announcePayload).catch(() => {});
         }
       }
     }
-    const statusLine = `${approved ? `${EMOJI.APPROVE} **Aprobada**` : `${EMOJI.DENY} **Rechazada**`} por <@${interaction.user.id}>.`;
-    const donePayload = await buildReviewPayload(pending, statusLine);
+    const statusLine = approved ? `${EMOJI.APPROVE} ${s.statusApproved(interaction.user.id)}` : `${EMOJI.DENY} ${s.statusRejected(interaction.user.id)}`;
+    const donePayload = await buildReviewPayload(pending, lang, statusLine);
     await interaction.editReply({ components: donePayload.components, files: [] } as any);
   }
 }
