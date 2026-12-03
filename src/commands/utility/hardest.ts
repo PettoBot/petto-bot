@@ -909,8 +909,7 @@ export async function handleHardestModal(interaction: ModalSubmitInteraction): P
     sent = await (logCh as any).send(reviewPayload).catch(() => null);
   }
   if (!sent) {
-    delete cfg.pending[entryId];
-    await hardestDb.saveHardestConfig(interaction.guild.id, cfg).catch(() => {});
+    await hardestDb.removeHardestPending(interaction.guild.id, entryId).catch(() => {});
     await interaction.editReply({ content: `${EMOJI.DENY} ${s.reviewSendFailed}` });
     return;
   }

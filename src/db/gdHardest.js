@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getHardestConfig = getHardestConfig;
 exports.saveHardestConfig = saveHardestConfig;
+exports.removeHardestPending = removeHardestPending;
 const { getPrimaryPool } = require('./postgres');
 const EMPTY_CONFIG = {
     channelId: null,
@@ -71,4 +72,9 @@ async function saveHardestConfig(guildId, config) {
         JSON.stringify(Array.isArray(config.entries) ? config.entries : []),
         JSON.stringify(config.pending && typeof config.pending === 'object' ? config.pending : {}),
     ]);
+}
+/** Atomically removes a single pending submission key from JSONB without overwriting concurrent config updates. */
+async function removeHardestPending(guildId, entryId) {
+    await ensureTable();
+    await getPrimaryPool().query(`UPDATE gd_hardest_config SET pending = pending - $2, updated_at = NOW() WHERE guild_id = $1`, [String(guildId), String(entryId)]);
 }

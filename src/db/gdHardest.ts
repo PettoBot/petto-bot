@@ -109,3 +109,12 @@ export async function saveHardestConfig(guildId: string, config: HardestConfig):
     ],
   );
 }
+
+/** Atomically removes a single pending submission key from JSONB without overwriting concurrent config updates. */
+export async function removeHardestPending(guildId: string, entryId: string): Promise<void> {
+  await ensureTable();
+  await getPrimaryPool().query(
+    `UPDATE gd_hardest_config SET pending = pending - $2, updated_at = NOW() WHERE guild_id = $1`,
+    [String(guildId), String(entryId)],
+  );
+}

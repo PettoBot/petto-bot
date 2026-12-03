@@ -780,8 +780,7 @@ async function handleHardestModal(interaction) {
         sent = await logCh.send(reviewPayload).catch(() => null);
     }
     if (!sent) {
-        delete cfg.pending[entryId];
-        await hardestDb.saveHardestConfig(interaction.guild.id, cfg).catch(() => { });
+        await hardestDb.removeHardestPending(interaction.guild.id, entryId).catch(() => { });
         await interaction.editReply({ content: `${EMOJI.DENY} ${s.reviewSendFailed}` });
         return;
     }
