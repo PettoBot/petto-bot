@@ -74,6 +74,8 @@ const I18N = {
         unknown: 'Unknown',
         addedDirect: (name, diff) => `**${name}** (${diff}) added to the Hardest List.`,
         sentToStaff: (name, id) => `Your submission for **${name}** (\`${id}\`) was sent to staff for review.`,
+        invalidUrl: 'Proof and screenshot links must be valid `http://` or `https://` URLs.',
+        reviewSendFailed: 'Could not send your submission to the staff review channel. Please try again later or notify an admin.',
         adminReviewOnly: 'Only administrators can review submissions.',
         alreadyProcessed: 'That submission was already processed.',
         statusApproved: (uid) => `**Approved** by <@${uid}>.`,
@@ -129,6 +131,8 @@ const I18N = {
         unknown: 'Desconocido',
         addedDirect: (name, diff) => `**${name}** (${diff}) añadido a la Hardest List.`,
         sentToStaff: (name, id) => `Tu solicitud para **${name}** (\`${id}\`) fue enviada al staff para revisión.`,
+        invalidUrl: 'Los enlaces de video y captura deben ser URLs válidas (`http://` o `https://`).',
+        reviewSendFailed: 'No pude enviar tu solicitud al canal de revisión del staff. Intenta de nuevo o avisa a un administrador.',
         adminReviewOnly: 'Solo administradores pueden revisar solicitudes.',
         alreadyProcessed: 'Esa solicitud ya fue procesada.',
         statusApproved: (uid) => `**Aprobada** por <@${uid}>.`,
@@ -184,6 +188,8 @@ const I18N = {
         unknown: 'Desconhecido',
         addedDirect: (name, diff) => `**${name}** (${diff}) adicionado à Hardest List.`,
         sentToStaff: (name, id) => `Sua solicitação para **${name}** (\`${id}\`) foi enviada à staff para revisão.`,
+        invalidUrl: 'Os links de vídeo e captura devem ser URLs válidas (`http://` ou `https://`).',
+        reviewSendFailed: 'Não foi possível enviar sua solicitação ao canal de revisão da staff. Tente novamente ou avise um administrador.',
         adminReviewOnly: 'Apenas administradores podem revisar solicitações.',
         alreadyProcessed: 'Essa solicitação já foi processada.',
         statusApproved: (uid) => `**Aprovada** por <@${uid}>.`,
@@ -416,13 +422,24 @@ async function fetchEntryVisuals(entry) {
     ]);
     return { bannerBuf, playerBuf };
 }
+function isValidHttpUrl(raw) {
+    if (!raw)
+        return false;
+    try {
+        const u = new URL(raw);
+        return (u.protocol === 'http:' || u.protocol === 'https:') && Boolean(u.hostname);
+    }
+    catch {
+        return false;
+    }
+}
 function proofLinkButtons(progressUrl, screenshotUrl, lang) {
     const s = I18N[lang];
     const btns = [];
-    if (progressUrl && /^https?:\/\//i.test(progressUrl)) {
+    if (isValidHttpUrl(progressUrl)) {
         btns.push({ type: 2, style: 5, label: s.watchVideo, url: progressUrl });
     }
-    if (screenshotUrl && /^https?:\/\//i.test(screenshotUrl)) {
+    if (isValidHttpUrl(screenshotUrl)) {
         btns.push({ type: 2, style: 5, label: s.viewShot, url: screenshotUrl });
     }
     return btns;
@@ -702,6 +719,10 @@ async function handleHardestModal(interaction) {
         await interaction.editReply({ content: `${EMOJI.DENY} ${s.idNumeric}` });
         return;
     }
+    if ((progressUrl && !isValidHttpUrl(progressUrl)) || (screenshotUrl && !isValidHttpUrl(screenshotUrl))) {
+        await interaction.editReply({ content: `${EMOJI.DENY} ${s.invalidUrl}` });
+        return;
+    }
     const levels = await gp.searchGDLevels(levelIdRaw, { count: 1 });
     const level = levels[0];
     if (!level) {
@@ -747,9 +768,16 @@ async function handleHardestModal(interaction) {
     cfg.pending[entryId] = entry;
     await hardestDb.saveHardestConfig(interaction.guild.id, cfg);
     const logCh = await interaction.guild.channels.fetch(cfg.logChannelId).catch(() => null);
+    let sent = null;
     if (logCh && 'send' in logCh) {
         const reviewPayload = await buildReviewPayload(entry, lang);
-        await logCh.send(reviewPayload).catch(() => { });
+        sent = await logCh.send(reviewPayload).catch(() => null);
+    }
+    if (!sent) {
+        delete cfg.pending[entryId];
+        await hardestDb.saveHardestConfig(interaction.guild.id, cfg).catch(() => { });
+        await interaction.editReply({ content: `${EMOJI.DENY} ${s.reviewSendFailed}` });
+        return;
     }
     await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.sentToStaff(entry.level_name, entryId)}` });
 }
