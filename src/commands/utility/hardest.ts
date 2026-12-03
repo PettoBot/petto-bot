@@ -64,20 +64,39 @@ function formatProofLinks(progressUrl: string | null, screenshotUrl: string | nu
   return parts.join(' · ') || 'Sin prueba';
 }
 
-function formatEntryLine(entry: GroupedHardest, pos: number): string {
+function fmtCompact(n: unknown): string {
+  const v = Number(n || 0);
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`.padStart(7);
+  if (abs >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K`.padStart(7);
+  return String(v).padStart(7);
+}
+
+function formatEntryLine(entry: GroupedHardest, pos: number, isHero = false): string {
   const medal = pos === 1 ? em('top1') : pos === 2 ? em('top2') : pos === 3 ? em('top3') : `**#${pos}**`;
   const dur = LENGTH_ES[entry.length] || entry.length || '?';
-  const tier = entry.mythic ? '🔮 **Mythic** · ' : entry.legendary ? '💫 **Legendary** · ' : entry.epic ? '✨ **Epic** · ' : entry.featured ? `${em('star')} **Featured** · ` : '';
-  const stars = entry.stars > 0 ? `${em('star')} **${entry.stars}**  ` : '';
-  const dl = Number(entry.downloads || 0).toLocaleString('en-US');
-  const likes = Number(entry.likes || 0).toLocaleString('en-US');
-  const stats = `${tier}${stars}${em('download')} ${dl}  ${em('like')} ${likes}  ${em('clock')} ${dur}`;
   const mentions = entry.users.map((u) => `<@${u.user_id}>${u.gd_username ? ` \`${u.gd_username}\`` : ''}`).join(' | ');
   const links = entry.users.map((u) => formatProofLinks(u.progress_url, u.screenshot_url)).join(' | ');
   const aredl = entry.difficulty === 'Extreme Demon'
-    ? `\n${em('extremedemon')} [${entry.aredl_rank != null ? `#${entry.aredl_rank} en AREDL` : 'Ver en AREDL'}](<https://aredl.net/list/${entry.level_id}>)`
-    : '';
-  return `${medal} — ${mentions}\n**__${entry.level_name}__** por ${entry.level_author} · ${links}\n${stats}${aredl}\n**Level ID:** \`${entry.level_id}\``;
+    ? `${em('extremedemon')} [${entry.aredl_rank != null ? `**#${entry.aredl_rank} AREDL**` : 'Ver en AREDL'}](<https://aredl.net/list/${entry.level_id}>)`
+    : null;
+  if (isHero) {
+    const dl = Number(entry.downloads || 0).toLocaleString('en-US').padStart(11);
+    const lk = Number(entry.likes || 0).toLocaleString('en-US').padStart(11);
+    return [
+      `### ${medal} __${entry.level_name}__ por ${entry.level_author}`,
+      `${em('gdprofile')} ${mentions}`,
+      `${em('download')} \`\`${dl}\`\`  ${em('like')} \`\`${lk}\`\``,
+      `${em('clock')} \`\`${dur.padStart(11)}\`\`  ${em('info')} ID: \`${entry.level_id}\``,
+      [aredl, `**Prueba:** ${links}`].filter(Boolean).join('  ·  '),
+    ].join('\n');
+  }
+  return [
+    `${medal} **__${entry.level_name}__** por ${entry.level_author}`,
+    `${em('gdprofile')} ${mentions} · ${links}`,
+    `${em('download')} \`${fmtCompact(entry.downloads)}\`  ${em('like')} \`${fmtCompact(entry.likes)}\`  ${em('clock')} ${dur}`,
+    [aredl, `**ID:** \`${entry.level_id}\``].filter(Boolean).join(' · '),
+  ].join('\n');
 }
 
 function buildDiffButtonsRow(entries: HardestEntry[]) {
@@ -105,18 +124,29 @@ function headerBlock(content: string, iconUrl?: string) {
   return { type: 10, content };
 }
 
-function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: string) {
+async function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: string) {
   const extremes = groupAndSort(entries.filter((e) => e.difficulty === 'Extreme Demon')).slice(0, 5);
-  const totalUnique = groupAndSort(entries).length;
+  const allGrouped = groupAndSort(entries);
+  const totalUnique = allGrouped.length;
+  const totalPlayers = new Set(entries.map((e) => e.user_id)).size;
+  const hero = extremes[0] ?? allGrouped[0] ?? null;
+  const visuals = hero ? await fetchEntryVisuals(hero).catch(() => ({ bannerBuf: null, playerBuf: null })) : { bannerBuf: null, playerBuf: null };
+
+  const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `### ${em('extremedemon')} ${guildName.toUpperCase()} — HARDEST LIST\nRanking de récords de Geometry Dash del servidor.\nUsa \`/hardest enviar\` para registrar tu nivel o \`/hardest update\` para actualizarlo.`,
+      `## ${em('extremedemon')} ${guildName.toUpperCase()} — HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`,
       iconUrl,
     ),
-    { type: 14, divider: true, spacing: 1 },
+    { type: 14, divider: true, spacing: 2 },
   ];
 
   if (!extremes.length) {
+    if (visuals.bannerBuf && hero) {
+      files.push(new AttachmentBuilder(visuals.bannerBuf, { name: 'hardest_top1.png' }));
+      inner.push({ type: 12, items: [{ media: { url: 'attachment://hardest_top1.png' }, description: null, spoiler: false }] });
+      inner.push({ type: 14, divider: true, spacing: 1 });
+    }
     inner.push({
       type: 10,
       content: totalUnique > 0
@@ -124,50 +154,85 @@ function buildTopPayload(entries: HardestEntry[], guildName: string, iconUrl?: s
         : 'Todavía no hay récords registrados en la Hardest List. ¡Sé el primero con `/hardest enviar`!',
     });
   } else {
-    extremes.forEach((entry, i) => {
+    const top1 = extremes[0];
+    if (visuals.bannerBuf) {
+      files.push(new AttachmentBuilder(visuals.bannerBuf, { name: 'hardest_top1.png' }));
+      inner.push({ type: 12, items: [{ media: { url: 'attachment://hardest_top1.png' }, description: null, spoiler: false }] });
+      inner.push({ type: 14, divider: true, spacing: 1 });
+    }
+    if (visuals.playerBuf) {
+      files.push(new AttachmentBuilder(visuals.playerBuf, { name: 'hardest_top1_player.png' }));
       inner.push({
         type: 9,
-        accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
-        components: [{ type: 10, content: formatEntryLine(entry, i + 1) }],
+        accessory: { type: 11, media: { url: 'attachment://hardest_top1_player.png' }, description: null, spoiler: false },
+        components: [{ type: 10, content: formatEntryLine(top1, 1, true) }],
       });
-      if (i < extremes.length - 1) inner.push({ type: 14, divider: true, spacing: 1 });
-    });
+    } else {
+      inner.push({
+        type: 9,
+        accessory: { type: 11, media: { url: gp.buildDiffIconUrl(top1) }, description: null, spoiler: false },
+        components: [{ type: 10, content: formatEntryLine(top1, 1, true) }],
+      });
+    }
+
+    if (extremes.length > 1) {
+      inner.push({ type: 14, divider: true, spacing: 2 });
+      extremes.slice(1).forEach((entry, idx) => {
+        inner.push({
+          type: 9,
+          accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
+          components: [{ type: 10, content: formatEntryLine(entry, idx + 2, false) }],
+        });
+        if (idx < extremes.length - 2) inner.push({ type: 14, divider: true, spacing: 1 });
+      });
+    }
   }
 
-  inner.push({ type: 14, divider: true, spacing: 1 });
-  inner.push({ type: 10, content: '-# Explora cada dificultad con los botones de abajo:' });
+  inner.push({ type: 14, divider: true, spacing: 2 });
+  inner.push({ type: 10, content: '-# Usa `/hardest enviar` para registrar tu récord o `/hardest update` para actualizarlo · Explora por dificultad:' });
   inner.push(buildDiffButtonsRow(entries));
 
   return {
     components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+    files,
     flags: MessageFlags.IsComponentsV2 as const,
     allowedMentions: { parse: [] as const },
   };
 }
 
-function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: number, iconUrl?: string) {
+async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: number, iconUrl?: string) {
   const diff = KEY_TO_DIFF[diffKey] || 'Extreme Demon';
   const sorted = groupAndSort(entries.filter((e) => e.difficulty === diff));
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
   const cur = Math.max(0, Math.min(page, totalPages - 1));
   const slice = sorted.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE);
 
+  const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `### ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` — Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`,
+      `## ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` — Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`,
       iconUrl,
     ),
-    { type: 14, divider: true, spacing: 1 },
+    { type: 14, divider: true, spacing: 2 },
   ];
 
   if (!slice.length) {
     inner.push({ type: 10, content: 'No hay entradas en esta categoría todavía.' });
   } else {
+    if (cur === 0 && slice[0]) {
+      const visuals = await fetchEntryVisuals(slice[0]).catch(() => ({ bannerBuf: null, playerBuf: null }));
+      if (visuals.bannerBuf) {
+        files.push(new AttachmentBuilder(visuals.bannerBuf, { name: 'hardest_cat1.png' }));
+        inner.push({ type: 12, items: [{ media: { url: 'attachment://hardest_cat1.png' }, description: null, spoiler: false }] });
+        inner.push({ type: 14, divider: true, spacing: 1 });
+      }
+    }
     slice.forEach((entry, i) => {
+      const pos = cur * PAGE_SIZE + i + 1;
       inner.push({
         type: 9,
         accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
-        components: [{ type: 10, content: formatEntryLine(entry, cur * PAGE_SIZE + i + 1) }],
+        components: [{ type: 10, content: formatEntryLine(entry, pos, pos === 1) }],
       });
       if (i < slice.length - 1) inner.push({ type: 14, divider: true, spacing: 1 });
     });
@@ -184,6 +249,7 @@ function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, page: nu
 
   return {
     components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
+    files,
     flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number,
     allowedMentions: { parse: [] as const },
   };
@@ -337,7 +403,8 @@ export async function refreshPinnedTop(guild: Guild, cfg: HardestConfig): Promis
   if (!ch || !('messages' in ch)) return;
   const msg = await (ch as any).messages.fetch(cfg.topMessageId).catch(() => null);
   if (!msg) return;
-  await msg.edit(buildTopPayload(cfg.entries, guild.name, guild.iconURL({ size: 128 }) || undefined)).catch(() => {});
+  const payload = await buildTopPayload(cfg.entries, guild.name, guild.iconURL({ size: 128 }) || undefined);
+  await msg.edit(payload).catch(() => {});
 }
 
 // ─── Slash Command ───────────────────────────────────────────────────────────
@@ -442,7 +509,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
   if (sub === 'topmsg') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const payload = buildTopPayload(cfg.entries, interaction.guild.name, interaction.guild.iconURL({ size: 128 }) || undefined);
+    const payload = await buildTopPayload(cfg.entries, interaction.guild.name, interaction.guild.iconURL({ size: 128 }) || undefined);
     const posted = await (interaction.channel as any)?.send(payload).catch(() => null);
     if (!posted) {
       await interaction.editReply({ content: `${EMOJI.DENY} No pude enviar el mensaje en este canal.` });
@@ -584,15 +651,17 @@ export async function handleHardestButton(interaction: ButtonInteraction): Promi
 
   if (id.startsWith('hardest_diff:')) {
     const [, diffKey, pageRaw] = id.split(':');
-    const payload = buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
-    await interaction.reply(payload as any);
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
+    await interaction.editReply({ components: payload.components, files: payload.files, flags: MessageFlags.IsComponentsV2 } as any);
     return;
   }
 
   if (id.startsWith('hardest_page:')) {
     const [, diffKey, pageRaw] = id.split(':');
-    const payload = buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
-    await interaction.update({ components: payload.components } as any);
+    await interaction.deferUpdate();
+    const payload = await buildDiffPagePayload(cfg.entries, diffKey, Number(pageRaw) || 0, interaction.guild.iconURL({ size: 128 }) || undefined);
+    await interaction.editReply({ components: payload.components, files: payload.files } as any);
     return;
   }
 
