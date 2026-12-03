@@ -1,6 +1,6 @@
 // i18n-ignore-file: Background poller for Geometry Dash notifications (Rated, Daily, Weekly, Event) powered by Motor GP1.
 // Written in TypeScript: `npm run build:ts` compiles it over src/utils/gdNotifier.js.
-import { AttachmentBuilder, MessageFlags } from 'discord.js';
+import { AttachmentBuilder, MessageFlags, Routes } from 'discord.js';
 import type { GdNotifyKind } from '../db/gdNotify';
 const gp = require('../engines/gp') as typeof import('../engines/gp');
 const gdNotifyDb = require('../db/gdNotify') as typeof import('../db/gdNotify');
@@ -196,6 +196,42 @@ function buildNotificationPayload(
   };
 }
 
+async function postToChannel(
+  client: any,
+  channelId: string,
+  payload: { components: any[]; files: AttachmentBuilder[]; flags: number },
+  roleId: string | null,
+): Promise<void> {
+  const comps: any[] = [...payload.components];
+  if (roleId) comps.unshift({ type: 10, content: `<@&${roleId}>` });
+  const allowedMentions = roleId ? { roles: [roleId] } : { parse: [] };
+
+  const cachedCh = client.channels?.cache?.get(channelId);
+  if (cachedCh && typeof cachedCh.send === 'function') {
+    await cachedCh.send({
+      components: comps,
+      files: payload.files,
+      flags: payload.flags,
+      allowedMentions,
+    });
+    return;
+  }
+
+  // Fallback to Discord REST API directly so guilds hosted on worker shards receive alerts from the primary poller.
+  const restFiles = payload.files.map((f) => ({
+    name: f.name || 'file.png',
+    data: f.attachment as Buffer,
+  }));
+  await client.rest.post(Routes.channelMessages(channelId), {
+    body: {
+      components: comps,
+      flags: payload.flags,
+      allowed_mentions: allowedMentions,
+    },
+    files: restFiles.length ? restFiles : undefined,
+  });
+}
+
 async function sendToSubscribers(client: any, kind: GdNotifyKind, level: Record<string, any>, subs: Awaited<ReturnType<typeof gdNotifyDb.listSubscribedGuilds>>): Promise<void> {
   const needsBanner = subs.some((s) => s.showBanner);
   const [bannerBuf, creatorIconBuf] = await Promise.all([
@@ -207,25 +243,16 @@ async function sendToSubscribers(client: any, kind: GdNotifyKind, level: Record<
 
   for (const sub of subs) {
     try {
-      const ch = client.channels?.cache?.get(sub.channelId) ?? await client.channels?.fetch?.(sub.channelId).catch(() => null);
-      if (!ch || typeof ch.send !== 'function') continue;
       const lang = await guildLanguage(sub.guildId).catch(() => 'en');
       const payload = buildNotificationPayload(kind, level, bannerBuf, creatorIconBuf, lang, {
         showBanner: sub.showBanner,
         showDescription: sub.showDescription,
         showButtons: sub.showButtons,
       });
-      const comps: any[] = [...payload.components];
-      if (sub.roleId) {
-        comps.unshift({ type: 10, content: `<@&${sub.roleId}>` });
-      }
-      await ch.send({
-        components: comps,
-        files: payload.files,
-        flags: payload.flags,
-        allowedMentions: sub.roleId ? { roles: [sub.roleId] } : { parse: [] },
-      }).catch(() => {});
-    } catch {}
+      await postToChannel(client, sub.channelId, payload, sub.roleId);
+    } catch (err: any) {
+      logger.warn(`[GP1] gdNotifier send failed (guild=${sub.guildId}, ch=${sub.channelId}, kind=${kind}): ${err?.message || err}`);
+    }
   }
 }
 
@@ -318,25 +345,18 @@ export async function sendTestNotification(
     guildLanguage(guildId).catch(() => 'en'),
   ]);
 
-  const ch = client.channels?.cache?.get(targetChannelId) ?? await client.channels?.fetch?.(targetChannelId).catch(() => null);
-  if (!ch || typeof ch.send !== 'function') return { ok: false, reason: 'No tengo acceso para escribir en ese canal.' };
-
   const payload = buildNotificationPayload(kind, level, bannerBuf, creatorIconBuf, lang, {
     showBanner: cfg.showBanner,
     showDescription: cfg.showDescription,
     showButtons: cfg.showButtons,
   });
-  const comps: any[] = [...payload.components];
-  const roleId = channelMap[kind].role;
-  if (roleId) comps.unshift({ type: 10, content: `<@&${roleId}>` });
-
-  await ch.send({
-    components: comps,
-    files: payload.files,
-    flags: payload.flags,
-    allowedMentions: roleId ? { roles: [roleId] } : { parse: [] },
-  });
-  return { ok: true, channelId: targetChannelId, levelName: String(level.name || level.id) };
+  try {
+    await postToChannel(client, targetChannelId, payload, channelMap[kind].role);
+    return { ok: true, channelId: targetChannelId, levelName: String(level.name || level.id) };
+  } catch (err: any) {
+    logger.warn(`[GP1] gdNotifier test send failed (ch=${targetChannelId}): ${err?.message || err}`);
+    return { ok: false, reason: `No pude enviar al canal (${err?.message || 'sin permisos'}).` };
+  }
 }
 
 export function startGdNotifier(client: any): void {
