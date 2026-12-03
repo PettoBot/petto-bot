@@ -456,9 +456,9 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
     inner.push({ type: 10, content: s.catEmpty });
   } else {
     if (cur === 0 && slice[0]) {
-      const visuals = await fetchEntryVisuals(slice[0]).catch(() => ({ bannerBuf: null, playerBuf: null }));
-      if (visuals.bannerBuf) {
-        files.push(new AttachmentBuilder(visuals.bannerBuf, { name: 'hardest_cat1.png' }));
+      const bannerBuf = await fetchEntryBanner(slice[0]).catch(() => null);
+      if (bannerBuf) {
+        files.push(new AttachmentBuilder(bannerBuf, { name: 'hardest_cat1.png' }));
         inner.push({ type: 12, items: [{ media: { url: 'attachment://hardest_cat1.png' }, description: null, spoiler: false }] });
         inner.push({ type: 14, divider: true, spacing: 1 });
       }
@@ -491,12 +491,16 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
   };
 }
 
-async function fetchEntryVisuals(entry: HardestEntry): Promise<{ bannerBuf: Buffer | null; playerBuf: Buffer | null }> {
+async function fetchEntryBanner(entry: HardestEntry): Promise<Buffer | null> {
   const levelForBanner = { ...entry, name: entry.level_name, author: entry.level_author };
+  return gp.fetchThumbUrl(entry.level_id)
+    .then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(levelForBanner, u).catch(() => null) : null))
+    .catch(() => null);
+}
+
+async function fetchEntryVisuals(entry: HardestEntry): Promise<{ bannerBuf: Buffer | null; playerBuf: Buffer | null }> {
   const [bannerBuf, playerBuf] = await Promise.all([
-    gp.fetchThumbUrl(entry.level_id)
-      .then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(levelForBanner, u).catch(() => null) : null))
-      .catch(() => null),
+    fetchEntryBanner(entry),
     entry.gd_username
       ? gp.fetchGDProfile(entry.gd_username).then((p) => (p ? gp.renderThumbIconBuffer(p).catch(() => null) : null)).catch(() => null)
       : Promise.resolve(null),

@@ -14,7 +14,7 @@ const logged = [];
 const deactivated = [];
 const pending = [{ guild_id: 'g1', case_number: 7, user_id: 'u-mute', type: 'tempmute' }, { guild_id: 'g1', case_number: 8, user_id: 'u-ban', type: 'tempban' }, { guild_id: 'g1', case_number: 9, user_id: 'u-gone', type: 'tempban' }];
 stub('../src/db/modActions', {
-  getExpiredSanctions: async () => pending,
+  getExpiredSanctions: async () => [...pending],
   deactivateCase: async (guildId, caseNumber) => {
     deactivated.push(`${guildId}:${caseNumber}`);
     const idx = pending.findIndex((r) => r.guild_id === guildId && r.case_number === caseNumber);
