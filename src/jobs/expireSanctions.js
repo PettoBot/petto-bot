@@ -46,6 +46,16 @@ async function processExpiredSanctions(client) {
   await forEachWithConcurrency(expired, async (sanction) => {
     const key = caseKey(sanction);
     const state = sanctionAttempts.get(key);
+    if (state?.terminal) {
+      try {
+        await deactivateCase(sanction.guild_id, sanction.case_number);
+        sanctionAttempts.delete(key);
+        logger.warn(`Expired sanction stopped after ${state.attempts} attempts (case #${sanction.case_number}, guild ${sanction.guild_id}). Marked inactive.`);
+      } catch (dbErr) {
+        logger.error(`Failed to persist inactive state for expired sanction (case #${sanction.case_number}, guild ${sanction.guild_id}):`, dbErr);
+      }
+      return;
+    }
     if (state && state.at > Date.now()) return;
     try {
       const guild = await client.guilds.fetch(sanction.guild_id).catch((error) => { if (Number(error?.code) === 10004) return null; throw error; });
@@ -61,9 +71,14 @@ async function processExpiredSanctions(client) {
     } catch (err) {
       const attempts = (state?.attempts ?? 0) + 1;
       if (attempts >= MAX_ATTEMPTS) {
-        sanctionAttempts.delete(key);
-        await deactivateCase(sanction.guild_id, sanction.case_number).catch(() => {});
-        logger.warn(`Expired sanction stopped after ${attempts} attempts (case #${sanction.case_number}, guild ${sanction.guild_id}): ${err?.message || err}. Marked inactive.`);
+        sanctionAttempts.set(key, { attempts, at: 0, terminal: true });
+        try {
+          await deactivateCase(sanction.guild_id, sanction.case_number);
+          sanctionAttempts.delete(key);
+          logger.warn(`Expired sanction stopped after ${attempts} attempts (case #${sanction.case_number}, guild ${sanction.guild_id}): ${err?.message || err}. Marked inactive.`);
+        } catch (dbErr) {
+          logger.error(`Expired sanction stopped after ${attempts} attempts (case #${sanction.case_number}, guild ${sanction.guild_id}), but failed to mark inactive; will retry DB write:`, dbErr);
+        }
       } else {
         const delay = missingPermission(err) ? RETRY_DELAY_MS : POLL_INTERVAL_MS;
         sanctionAttempts.set(key, { attempts, at: Date.now() + delay });
@@ -115,6 +130,17 @@ async function processExpiredJails(client) {
 
   await forEachWithConcurrency(expired, async (jail) => {
     const key = jailKey(jail);
+    const state = jailAttempts.get(key);
+    if (state?.terminal) {
+      try {
+        await clearJailExpiry?.(jail.guild_id, jail.user_id);
+        jailAttempts.delete(key);
+        logger.warn(`Expired jail release stopped after ${state.attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}). Cleared auto-expiry and preserved saved roles for manual unjail.`);
+      } catch (dbErr) {
+        logger.error(`Failed to clear auto-expiry for expired jail (user ${jail.user_id}, guild ${jail.guild_id}):`, dbErr);
+      }
+      return;
+    }
     try {
       const guild = await client.guilds.fetch(jail.guild_id).catch(() => null);
       if (!guild) {
@@ -132,13 +158,18 @@ async function processExpiredJails(client) {
       await sendDm(result.member, await sanctionDM({ type: 'unjail', guild, client, reason: EXPIRY_REASON, member: result.member, caseNumber: result.modCase.case_number, source: 'expiry' }))
         .catch(() => {});
     } catch (err) {
-      const attempts = (jailAttempts.get(key) ?? 0) + 1;
+      const attempts = (state?.attempts ?? 0) + 1;
       if (attempts >= MAX_ATTEMPTS) {
-        jailAttempts.delete(key);
-        await clearJailExpiry?.(jail.guild_id, jail.user_id).catch(() => {});
-        logger.warn(`Expired jail release stopped after ${attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}): ${err?.message || err}. Cleared auto-expiry and preserved saved roles for manual unjail.`);
+        jailAttempts.set(key, { attempts, terminal: true });
+        try {
+          await clearJailExpiry?.(jail.guild_id, jail.user_id);
+          jailAttempts.delete(key);
+          logger.warn(`Expired jail release stopped after ${attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}): ${err?.message || err}. Cleared auto-expiry and preserved saved roles for manual unjail.`);
+        } catch (dbErr) {
+          logger.error(`Expired jail release stopped after ${attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}), but failed to clear auto-expiry; will retry DB write:`, dbErr);
+        }
       } else {
-        jailAttempts.set(key, attempts);
+        jailAttempts.set(key, { attempts, terminal: false });
         if (err instanceof JailError) logger.warn(`Jail release attempt ${attempts}/${MAX_ATTEMPTS} postponed for ${jail.user_id} in guild ${jail.guild_id}: ${err.message}`);
         else logger.error(`Failed to release expired jail attempt ${attempts}/${MAX_ATTEMPTS} (user ${jail.user_id}, guild ${jail.guild_id}):`, err);
       }
@@ -154,6 +185,17 @@ async function processExpiredTempRoles(client) {
 
   await forEachWithConcurrency(expired, async (row) => {
     const key = tempRoleKey(row);
+    const state = tempRoleAttempts.get(key);
+    if (state?.terminal) {
+      try {
+        await removeTempRole(row.guild_id, row.user_id, row.role_id);
+        tempRoleAttempts.delete(key);
+        logger.warn(`Temporary role removal stopped after ${state.attempts} attempts (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}). Removed pending row.`);
+      } catch (dbErr) {
+        logger.error(`Failed to remove pending temporary role row (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}):`, dbErr);
+      }
+      return;
+    }
     try {
       const guild = await client.guilds.fetch(row.guild_id).catch(() => null);
       const member = guild ? await guild.members.fetch(row.user_id).catch(() => null) : null;
@@ -164,13 +206,18 @@ async function processExpiredTempRoles(client) {
       await removeTempRole(row.guild_id, row.user_id, row.role_id);
       tempRoleAttempts.delete(key);
     } catch (err) {
-      const attempts = (tempRoleAttempts.get(key) ?? 0) + 1;
+      const attempts = (state?.attempts ?? 0) + 1;
       if (attempts >= MAX_ATTEMPTS) {
-        tempRoleAttempts.delete(key);
-        await removeTempRole(row.guild_id, row.user_id, row.role_id).catch(() => {});
-        logger.warn(`Temporary role removal stopped after ${attempts} attempts (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}): ${err?.message || err}. Removed pending row.`);
+        tempRoleAttempts.set(key, { attempts, terminal: true });
+        try {
+          await removeTempRole(row.guild_id, row.user_id, row.role_id);
+          tempRoleAttempts.delete(key);
+          logger.warn(`Temporary role removal stopped after ${attempts} attempts (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}): ${err?.message || err}. Removed pending row.`);
+        } catch (dbErr) {
+          logger.error(`Temporary role removal stopped after ${attempts} attempts (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}), but failed to remove pending row; will retry DB write:`, dbErr);
+        }
       } else {
-        tempRoleAttempts.set(key, attempts);
+        tempRoleAttempts.set(key, { attempts, terminal: false });
         logger.warn(`Temporary role attempt ${attempts}/${MAX_ATTEMPTS} failed (role ${row.role_id}, user ${row.user_id}, guild ${row.guild_id}): ${err.message}`);
       }
     }
