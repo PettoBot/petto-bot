@@ -120,7 +120,7 @@ async function buildTopPayload(entries, guildName, iconUrl) {
     const visuals = hero ? await fetchEntryVisuals(hero).catch(() => ({ bannerBuf: null, playerBuf: null })) : { bannerBuf: null, playerBuf: null };
     const files = [];
     const inner = [
-        headerBlock(`## ${em('extremedemon')} ${guildName.toUpperCase()} — HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`, iconUrl),
+        headerBlock(`## ${em('extremedemon')} ${guildName.toUpperCase()} - HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`, iconUrl),
         { type: 14, divider: true, spacing: 2 },
     ];
     if (!extremes.length) {
@@ -189,7 +189,7 @@ async function buildDiffPagePayload(entries, diffKey, page, iconUrl) {
     const slice = sorted.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE);
     const files = [];
     const inner = [
-        headerBlock(`## ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` — Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`, iconUrl),
+        headerBlock(`## ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` - Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`, iconUrl),
         { type: 14, divider: true, spacing: 2 },
     ];
     if (!slice.length) {
@@ -466,7 +466,7 @@ async function execute(interaction) {
             return;
         }
         const sorted = groupAndSort(cfg.entries);
-        const lines = sorted.slice(0, 30).map((e, i) => `**#${i + 1}** \`${e.id}\` — **${e.level_name}** (${e.difficulty}) — ${e.users.map((u) => `<@${u.user_id}>`).join(', ')}`);
+        const lines = sorted.slice(0, 30).map((e, i) => `**#${i + 1}** \`${e.id}\` - **${e.level_name}** (${e.difficulty}) - ${e.users.map((u) => `<@${u.user_id}>`).join(', ')}`);
         await interaction.reply({ content: `### Hardest List\n${lines.join('\n')}`, flags: discord_js_1.MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
         return;
     }

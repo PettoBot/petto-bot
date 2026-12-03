@@ -5,7 +5,7 @@ exports.execute = execute;
 exports.handleGdButton = handleGdButton;
 exports.handleGdSelect = handleGdSelect;
 exports.handleGdModal = handleGdModal;
-// i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
+// i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto - Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
 const discord_js_1 = require("discord.js");
 const crypto = require('node:crypto');
@@ -245,7 +245,7 @@ async function buildProfilePayload(profile, detailed = false) {
                 ? `${em('mod')} `
                 : '';
     const rank = Number(profile.rank ?? 0);
-    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
+    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '-';
     const statsLines = [
         statPair('star', profile.stars, 'moon', profile.moons),
         statPair('coin', profile.coins, 'usercoin', profile.userCoins),
@@ -424,7 +424,7 @@ async function buildTop100Payload(rows, stat, page) {
     const thumbs = await Promise.all(slice.map((p) => gp.renderThumbIconBuffer(p).catch(() => null)));
     const files = [];
     const inner = [
-        { type: 10, content: `### ${stat === 'cp' ? em('cp') : em('star')} Top 100 Leaderboard${stat === 'cp' ? ' — Creators' : ''}` },
+        { type: 10, content: `### ${stat === 'cp' ? em('cp') : em('star')} Top 100 Leaderboard${stat === 'cp' ? ' - Creators' : ''}` },
         { type: 14, divider: true, spacing: 1 },
     ];
     slice.forEach((p, i) => {
@@ -593,7 +593,7 @@ exports.registerSlash = true;
 exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder()
     .setName('gd')
-    .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1')
+    .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event - Motor GP1')
     .addSubcommand((sub) => sub.setName('profile')
     .setDescription('Show a Geometry Dash player profile and UHD icon kit')
     .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash username').setRequired(false).setMaxLength(50))
