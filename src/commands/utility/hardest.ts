@@ -135,7 +135,7 @@ async function buildTopPayload(entries: HardestEntry[], guildName: string, iconU
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `## ${em('extremedemon')} ${guildName.toUpperCase()} - HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`,
+      `### ${em('extremedemon')} ${guildName.toUpperCase()} - HARDEST LIST\n-# Ranking oficial de récords de Geometry Dash · **${totalUnique}** niveles · **${totalPlayers}** jugadores`,
       iconUrl,
     ),
     { type: 14, divider: true, spacing: 2 },
@@ -210,7 +210,7 @@ async function buildDiffPagePayload(entries: HardestEntry[], diffKey: string, pa
   const files: AttachmentBuilder[] = [];
   const inner: any[] = [
     headerBlock(
-      `## ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` - Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`,
+      `### ${DIFF_LABELS[diff] || diff}${totalPages > 1 ? ` - Página ${cur + 1}/${totalPages}` : ''}\n-# ${sorted.length} nivel(es) registrado(s) en esta categoría.`,
       iconUrl,
     ),
     { type: 14, divider: true, spacing: 2 },
