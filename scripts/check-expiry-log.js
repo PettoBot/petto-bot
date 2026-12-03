@@ -14,7 +14,7 @@ const logged = [];
 const deactivated = [];
 const pending = [{ guild_id: 'g1', case_number: 7, user_id: 'u-mute', type: 'tempmute' }, { guild_id: 'g1', case_number: 8, user_id: 'u-ban', type: 'tempban' }, { guild_id: 'g1', case_number: 9, user_id: 'u-gone', type: 'tempban' }];
 stub('../src/db/modActions', {
-  getExpiredSanctions: async () => pending,
+  getExpiredSanctions: async () => [...pending],
   deactivateCase: async (guildId, caseNumber) => {
     deactivated.push(`${guildId}:${caseNumber}`);
     const idx = pending.findIndex((r) => r.guild_id === guildId && r.case_number === caseNumber);
@@ -22,7 +22,7 @@ stub('../src/db/modActions', {
   },
   createCase: async (row) => ({ ...row, case_number: 100 }),
 });
-stub('../src/db/jail', { getExpiredJails: async () => [], removeJailed: async () => {} });
+stub('../src/db/jail', { getExpiredJails: async () => [], removeJailed: async () => {}, clearJailExpiry: async () => {} });
 stub('../src/db/tempRoles', { getExpiredTempRoles: async () => [], removeTempRole: async () => {} });
 stub('../src/utils/jail', { unjailMember: async () => ({ ok: false }), JailError: class extends Error {} });
 stub('../src/utils/sanctionTemplates', { sanctionDM: async () => ({}) });
