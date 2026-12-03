@@ -7,6 +7,7 @@ const gp = require('../../engines/gp') as typeof import('../../engines/gp');
 const gdLinks = require('../../db/gdLinks') as typeof import('../../db/gdLinks');
 const gdNotify = require('../../db/gdNotify') as typeof import('../../db/gdNotify');
 const gdNotifier = require('../../utils/gdNotifier') as typeof import('../../utils/gdNotifier');
+const { EMOJI } = require('../../utils/emojis') as { EMOJI: Record<string, string> };
 const { formatNumber, languageOf } = require('../../i18n') as {
   languageOf(interaction: unknown): Promise<string>;
   formatNumber(lang: string, n: number): string;
@@ -876,8 +877,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       const res = await gdNotifier.sendTestNotification(interaction.client, interaction.guildId, kind, channel?.id ?? interaction.channelId);
       await interaction.editReply({
         content: res.ok
-          ? `✅ Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
-          : `❌ ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
+          ? `${EMOJI.APPROVE} Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
+          : `${EMOJI.DENY} ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
         allowedMentions: { parse: [] },
       });
       return;
@@ -898,7 +899,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       (cfg as any)[target.ch] = null;
       (cfg as any)[target.role] = null;
       await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
-      await interaction.editReply({ content: `✅ Alertas de **${target.label}** desactivadas.` });
+      await interaction.editReply({ content: `${EMOJI.APPROVE} Alertas de **${target.label}** desactivadas.` });
       return;
     }
 
@@ -907,7 +908,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (role) (cfg as any)[target.role] = role.id;
     await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
     await interaction.editReply({
-      content: `✅ Alertas de **${target.label}** activadas en <#${nextChannelId}>${(cfg as any)[target.role] ? ` con mención a <@&${(cfg as any)[target.role]}>` : ''}.`,
+      content: `${EMOJI.APPROVE} Alertas de **${target.label}** activadas en <#${nextChannelId}>${(cfg as any)[target.role] ? ` con mención a <@&${(cfg as any)[target.role]}>` : ''}.`,
       allowedMentions: { parse: [] },
     });
     return;
@@ -1123,7 +1124,7 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
     const found = items.some((c) => c.text.toUpperCase().includes(session.code.toUpperCase()));
     if (!found) {
       await interaction.editReply(
-        buildVerifyCard(session, '❌ Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.'),
+        buildVerifyCard(session, `${EMOJI.DENY} Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.`),
       );
       return;
     }
@@ -1139,7 +1140,7 @@ export async function handleGdButton(interaction: ButtonInteraction): Promise<vo
         type: 17, accent_color: null, spoiler: false,
         components: [{
           type: 10,
-          content: `### ✅ Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
+          content: `### ${EMOJI.APPROVE} Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
         }],
       }],
       flags: MessageFlags.IsComponentsV2,

@@ -13,6 +13,7 @@ const gp = require('../../engines/gp');
 const gdLinks = require('../../db/gdLinks');
 const gdNotify = require('../../db/gdNotify');
 const gdNotifier = require('../../utils/gdNotifier');
+const { EMOJI } = require('../../utils/emojis');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
 exports.GD_SEL_PREFIX = 'gd_sel:';
@@ -732,8 +733,8 @@ async function execute(interaction) {
             const res = await gdNotifier.sendTestNotification(interaction.client, interaction.guildId, kind, channel?.id ?? interaction.channelId);
             await interaction.editReply({
                 content: res.ok
-                    ? `✅ Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
-                    : `❌ ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
+                    ? `${EMOJI.APPROVE} Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
+                    : `${EMOJI.DENY} ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
                 allowedMentions: { parse: [] },
             });
             return;
@@ -753,7 +754,7 @@ async function execute(interaction) {
             cfg[target.ch] = null;
             cfg[target.role] = null;
             await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
-            await interaction.editReply({ content: `✅ Alertas de **${target.label}** desactivadas.` });
+            await interaction.editReply({ content: `${EMOJI.APPROVE} Alertas de **${target.label}** desactivadas.` });
             return;
         }
         const nextChannelId = channel?.id ?? cfg[target.ch] ?? interaction.channelId;
@@ -762,7 +763,7 @@ async function execute(interaction) {
             cfg[target.role] = role.id;
         await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
         await interaction.editReply({
-            content: `✅ Alertas de **${target.label}** activadas en <#${nextChannelId}>${cfg[target.role] ? ` con mención a <@&${cfg[target.role]}>` : ''}.`,
+            content: `${EMOJI.APPROVE} Alertas de **${target.label}** activadas en <#${nextChannelId}>${cfg[target.role] ? ` con mención a <@&${cfg[target.role]}>` : ''}.`,
             allowedMentions: { parse: [] },
         });
         return;
@@ -956,7 +957,7 @@ async function handleGdButton(interaction) {
         const { items } = await gp.fetchAccountCommentsPage(session.accountId, 0, { noCache: true });
         const found = items.some((c) => c.text.toUpperCase().includes(session.code.toUpperCase()));
         if (!found) {
-            await interaction.editReply(buildVerifyCard(session, '❌ Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.'));
+            await interaction.editReply(buildVerifyCard(session, `${EMOJI.DENY} Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.`));
             return;
         }
         await gdLinks.saveLink({
@@ -971,7 +972,7 @@ async function handleGdButton(interaction) {
                     type: 17, accent_color: null, spoiler: false,
                     components: [{
                             type: 10,
-                            content: `### ✅ Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
+                            content: `### ${EMOJI.APPROVE} Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
                         }],
                 }],
             flags: discord_js_1.MessageFlags.IsComponentsV2,
