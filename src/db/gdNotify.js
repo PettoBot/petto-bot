@@ -26,12 +26,12 @@ async function ensureTables() {
       event_role_id     TEXT,
       show_banner       BOOLEAN NOT NULL DEFAULT TRUE,
       show_description  BOOLEAN NOT NULL DEFAULT FALSE,
-      show_buttons      BOOLEAN NOT NULL DEFAULT TRUE,
+      show_buttons      BOOLEAN NOT NULL DEFAULT FALSE,
       updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_banner BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_description BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_buttons BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE gd_notify_config ADD COLUMN IF NOT EXISTS show_buttons BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS gd_notify_state (
       kind       TEXT PRIMARY KEY,
       last_key   TEXT NOT NULL,
@@ -49,7 +49,7 @@ function emptyConfig(guildId) {
         eventChannelId: null, eventRoleId: null,
         showBanner: true,
         showDescription: false,
-        showButtons: true,
+        showButtons: false,
     };
 }
 function mapRow(r) {
@@ -65,7 +65,7 @@ function mapRow(r) {
         eventRoleId: r.event_role_id || null,
         showBanner: r.show_banner !== false,
         showDescription: Boolean(r.show_description),
-        showButtons: r.show_buttons !== false,
+        showButtons: Boolean(r.show_buttons),
     };
 }
 async function getNotifyConfig(guildId) {
@@ -116,7 +116,7 @@ async function listSubscribedGuilds(kind) {
         roleId: r.role_id ? String(r.role_id) : null,
         showBanner: r.show_banner !== false,
         showDescription: Boolean(r.show_description),
-        showButtons: r.show_buttons !== false,
+        showButtons: Boolean(r.show_buttons),
     }));
 }
 async function getLastState(kind) {

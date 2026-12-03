@@ -9,9 +9,51 @@ const discord_js_1 = require("discord.js");
 const gp = require('../engines/gp');
 const gdNotifyDb = require('../db/gdNotify');
 const logger = require('./logger');
+const { guildLanguage, formatNumber } = require('../i18n');
 const POLL_MS = 60_000;
 let timer = null;
 let running = false;
+const I18N = {
+    en: {
+        rated: 'New Rated Level',
+        daily: 'New Daily Level',
+        weekly: 'New Weekly Demon',
+        event: 'New Event Level',
+        by: 'by',
+        description: 'Description',
+        levelId: 'Level ID',
+        profile: 'Profile',
+        comments: 'Comments',
+        lengths: { Tiny: 'Tiny', Short: 'Short', Medium: 'Medium', Long: 'Long', XL: 'XL', Platformer: 'Platformer' },
+    },
+    es: {
+        rated: 'Nuevo nivel calificado',
+        daily: 'Nuevo nivel diario',
+        weekly: 'Nuevo Weekly Demon',
+        event: 'Nuevo nivel de evento',
+        by: 'por',
+        description: 'Descripción',
+        levelId: 'ID del nivel',
+        profile: 'Perfil',
+        comments: 'Comentarios',
+        lengths: { Tiny: 'Muy corto', Short: 'Corto', Medium: 'Medio', Long: 'Largo', XL: 'XL', Platformer: 'Platformer' },
+    },
+    'pt-BR': {
+        rated: 'Novo nível avaliado',
+        daily: 'Novo nível diário',
+        weekly: 'Novo Weekly Demon',
+        event: 'Novo nível de evento',
+        by: 'por',
+        description: 'Descrição',
+        levelId: 'ID do nível',
+        profile: 'Perfil',
+        comments: 'Comentários',
+        lengths: { Tiny: 'Muito curto', Short: 'Curto', Medium: 'Médio', Long: 'Longo', XL: 'XL', Platformer: 'Platformer' },
+    },
+};
+function stringsFor(lang) {
+    return I18N[lang] ?? I18N.en;
+}
 function btnEmoji(key) {
     const raw = gp.gdEmoji(key);
     const m = raw.match(/^<a?:([^:]+):(\d+)>$/);
@@ -22,33 +64,45 @@ function btnEmoji(key) {
 function padBox(val) {
     return `\`\`${val.padStart(12)}\`\``;
 }
-function buildNotificationPayload(kind, level, bannerBuf, opts) {
+async function fetchCreatorIconBuffer(level) {
+    const query = level.accountID || level.author;
+    if (!query || query === '-' || query === 'Unknown')
+        return null;
+    const profile = await gp.fetchGDProfile(String(query)).catch(() => null);
+    if (!profile)
+        return null;
+    return gp.renderThumbIconBuffer(profile).catch(() => null);
+}
+function buildNotificationPayload(kind, level, bannerBuf, creatorIconBuf, lang, opts) {
     const em = gp.gdEmoji;
+    const s = stringsFor(lang);
     const diffUrl = gp.buildDiffIconUrl(level);
+    const numSuffix = level.dweNumber ? ` #${level.dweNumber}` : '';
     const title = kind === 'rated'
-        ? `### ${em('ratedstar')} New Rated Level`
+        ? `### ${em('ratedstar')} ${s.rated}`
         : kind === 'daily'
-            ? `### ${em('daily')} New Daily Level${level.dweNumber ? ` #${level.dweNumber}` : ''}`
+            ? `### ${em('daily')} ${s.daily}${numSuffix}`
             : kind === 'weekly'
-                ? `### ${em('weekly')} New Weekly Demon${level.dweNumber ? ` #${level.dweNumber}` : ''}`
-                : `### ${em('event')} New Event Level${level.dweNumber ? ` #${level.dweNumber}` : ''}`;
-    const dl = Number(level.downloads ?? 0).toLocaleString('en-US');
+                ? `### ${em('weekly')} ${s.weekly}${numSuffix}`
+                : `### ${em('event')} ${s.event}${numSuffix}`;
+    const dl = formatNumber(lang, Number(level.downloads ?? 0));
     const rawLikes = Number(level.likes ?? 0);
     const likeEm = rawLikes < 0 ? em('dislike') : em('like');
-    const likes = rawLikes.toLocaleString('en-US');
-    const length = String(level.length || '?');
+    const likes = formatNumber(lang, rawLikes);
+    const rawLen = String(level.length || '?');
+    const length = s.lengths[rawLen] ?? rawLen;
     const bodyLines = [
-        `### __${level.name}__ by ${level.author || 'Unknown'}`,
+        `### __${level.name}__ ${s.by} ${level.author || 'Unknown'}`,
         opts.showDescription && level.description && level.description !== '(Sin descripción)' && level.description !== '(No description provided)'
-            ? `**Description:** ${String(level.description).slice(0, 220)}`
+            ? `**${s.description}:** ${String(level.description).slice(0, 220)}`
             : null,
         `${em('download')} ${padBox(dl)}`,
         `${likeEm} ${padBox(likes)}`,
         `${em('clock')} ${padBox(length)}`,
     ].filter(Boolean);
-    const songLine = `${em('music')} __${level.songName || 'Official Song'}__ by ${level.songAuthor || 'RobTop'}`;
+    const songLine = `${em('music')} __${level.songName || 'Official Song'}__ ${s.by} ${level.songAuthor || 'RobTop'}`;
     const footerLines = [
-        `**Level ID:** ${level.id}`,
+        `**${s.levelId}:** ${level.id}`,
         songLine,
     ];
     const inner = [
@@ -60,7 +114,17 @@ function buildNotificationPayload(kind, level, bannerBuf, opts) {
         files.push(new discord_js_1.AttachmentBuilder(bannerBuf, { name: 'gd_notify.png' }));
         inner.push({ type: 12, items: [{ media: { url: 'attachment://gd_notify.png' }, description: null, spoiler: false }] });
         inner.push({ type: 14, divider: true, spacing: 1 });
-        inner.push({ type: 10, content: bodyLines.join('\n') });
+        if (creatorIconBuf) {
+            files.push(new discord_js_1.AttachmentBuilder(creatorIconBuf, { name: 'gd_creator.png' }));
+            inner.push({
+                type: 9,
+                accessory: { type: 11, media: { url: 'attachment://gd_creator.png' }, description: null, spoiler: false },
+                components: [{ type: 10, content: bodyLines.join('\n') }],
+            });
+        }
+        else {
+            inner.push({ type: 10, content: bodyLines.join('\n') });
+        }
     }
     else {
         inner.push({
@@ -78,7 +142,7 @@ function buildNotificationPayload(kind, level, bannerBuf, opts) {
                 type: 2,
                 style: 2,
                 custom_id: `gd_btn:prof:${String(level.author).slice(0, 40)}`,
-                label: 'Profile',
+                label: s.profile,
                 emoji: btnEmoji('gdprofile'),
             });
         }
@@ -86,7 +150,7 @@ function buildNotificationPayload(kind, level, bannerBuf, opts) {
             type: 2,
             style: 2,
             custom_id: `gd_btn:lcmt:${level.id}:0:0:${String(level.name || '').slice(0, 24)}`,
-            label: 'Comments',
+            label: s.comments,
             emoji: btnEmoji('comments'),
         });
         if (buttons.length)
@@ -98,37 +162,56 @@ function buildNotificationPayload(kind, level, bannerBuf, opts) {
         flags: discord_js_1.MessageFlags.IsComponentsV2,
     };
 }
+async function postToChannel(client, channelId, payload, roleId) {
+    const comps = [...payload.components];
+    if (roleId)
+        comps.unshift({ type: 10, content: `<@&${roleId}>` });
+    const allowedMentions = roleId ? { roles: [roleId] } : { parse: [] };
+    const cachedCh = client.channels?.cache?.get(channelId);
+    if (cachedCh && typeof cachedCh.send === 'function') {
+        await cachedCh.send({
+            components: comps,
+            files: payload.files,
+            flags: payload.flags,
+            allowedMentions,
+        });
+        return;
+    }
+    // Fallback to Discord REST API directly so guilds hosted on worker shards receive alerts from the primary poller.
+    const restFiles = payload.files.map((f) => ({
+        name: f.name || 'file.png',
+        data: f.attachment,
+    }));
+    await client.rest.post(discord_js_1.Routes.channelMessages(channelId), {
+        body: {
+            components: comps,
+            flags: payload.flags,
+            allowed_mentions: allowedMentions,
+        },
+        files: restFiles.length ? restFiles : undefined,
+    });
+}
 async function sendToSubscribers(client, kind, level, subs) {
     const needsBanner = subs.some((s) => s.showBanner);
-    let bannerBuf = null;
-    if (needsBanner) {
-        const thumbUrl = await gp.fetchThumbUrl(level.id).catch(() => null);
-        if (thumbUrl && !thumbUrl.endsWith('noThumb.png')) {
-            bannerBuf = await gp.renderLevelBannerBuffer(level, thumbUrl).catch(() => null);
-        }
-    }
+    const [bannerBuf, creatorIconBuf] = await Promise.all([
+        needsBanner
+            ? gp.fetchThumbUrl(level.id).then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(level, u).catch(() => null) : null)).catch(() => null)
+            : Promise.resolve(null),
+        needsBanner ? fetchCreatorIconBuffer(level) : Promise.resolve(null),
+    ]);
     for (const sub of subs) {
         try {
-            const ch = client.channels?.cache?.get(sub.channelId) ?? await client.channels?.fetch?.(sub.channelId).catch(() => null);
-            if (!ch || typeof ch.send !== 'function')
-                continue;
-            const payload = buildNotificationPayload(kind, level, bannerBuf, {
+            const lang = await guildLanguage(sub.guildId).catch(() => 'en');
+            const payload = buildNotificationPayload(kind, level, bannerBuf, creatorIconBuf, lang, {
                 showBanner: sub.showBanner,
                 showDescription: sub.showDescription,
                 showButtons: sub.showButtons,
             });
-            const comps = [...payload.components];
-            if (sub.roleId) {
-                comps.unshift({ type: 10, content: `<@&${sub.roleId}>` });
-            }
-            await ch.send({
-                components: comps,
-                files: payload.files,
-                flags: payload.flags,
-                allowedMentions: sub.roleId ? { roles: [sub.roleId] } : { parse: [] },
-            }).catch(() => { });
+            await postToChannel(client, sub.channelId, payload, sub.roleId);
         }
-        catch { }
+        catch (err) {
+            logger.warn(`[GP1] gdNotifier send failed (guild=${sub.guildId}, ch=${sub.channelId}, kind=${kind}): ${err?.message || err}`);
+        }
     }
 }
 async function dispatchRatedBatch(client, levels) {
@@ -210,32 +293,26 @@ async function sendTestNotification(client, guildId, kind, fallbackChannelId) {
         : await gp.fetchDWE(kind, 0).catch(() => null);
     if (!level)
         return { ok: false, reason: 'No se pudo obtener el nivel más reciente desde Boomlings.' };
-    let bannerBuf = null;
-    if (cfg.showBanner) {
-        const thumbUrl = await gp.fetchThumbUrl(level.id).catch(() => null);
-        if (thumbUrl && !thumbUrl.endsWith('noThumb.png')) {
-            bannerBuf = await gp.renderLevelBannerBuffer(level, thumbUrl).catch(() => null);
-        }
-    }
-    const ch = client.channels?.cache?.get(targetChannelId) ?? await client.channels?.fetch?.(targetChannelId).catch(() => null);
-    if (!ch || typeof ch.send !== 'function')
-        return { ok: false, reason: 'No tengo acceso para escribir en ese canal.' };
-    const payload = buildNotificationPayload(kind, level, bannerBuf, {
+    const [bannerBuf, creatorIconBuf, lang] = await Promise.all([
+        cfg.showBanner
+            ? gp.fetchThumbUrl(level.id).then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(level, u).catch(() => null) : null)).catch(() => null)
+            : Promise.resolve(null),
+        cfg.showBanner ? fetchCreatorIconBuffer(level) : Promise.resolve(null),
+        guildLanguage(guildId).catch(() => 'en'),
+    ]);
+    const payload = buildNotificationPayload(kind, level, bannerBuf, creatorIconBuf, lang, {
         showBanner: cfg.showBanner,
         showDescription: cfg.showDescription,
         showButtons: cfg.showButtons,
     });
-    const comps = [...payload.components];
-    const roleId = channelMap[kind].role;
-    if (roleId)
-        comps.unshift({ type: 10, content: `<@&${roleId}>` });
-    await ch.send({
-        components: comps,
-        files: payload.files,
-        flags: payload.flags,
-        allowedMentions: roleId ? { roles: [roleId] } : { parse: [] },
-    });
-    return { ok: true, channelId: targetChannelId, levelName: String(level.name || level.id) };
+    try {
+        await postToChannel(client, targetChannelId, payload, channelMap[kind].role);
+        return { ok: true, channelId: targetChannelId, levelName: String(level.name || level.id) };
+    }
+    catch (err) {
+        logger.warn(`[GP1] gdNotifier test send failed (ch=${targetChannelId}): ${err?.message || err}`);
+        return { ok: false, reason: `No pude enviar al canal (${err?.message || 'sin permisos'}).` };
+    }
 }
 function startGdNotifier(client) {
     if (timer)
