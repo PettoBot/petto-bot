@@ -175,20 +175,31 @@ async function fetchEntryVisuals(entry) {
     ]);
     return { bannerBuf, playerBuf };
 }
+function proofLinkButtons(progressUrl, screenshotUrl) {
+    const btns = [];
+    if (progressUrl && /^https?:\/\//i.test(progressUrl)) {
+        btns.push({ type: 2, style: 5, label: 'Ver video', url: progressUrl });
+    }
+    if (screenshotUrl && /^https?:\/\//i.test(screenshotUrl)) {
+        btns.push({ type: 2, style: 5, label: 'Ver captura', url: screenshotUrl });
+    }
+    return btns;
+}
 async function buildReviewPayload(entry, statusLine) {
     const { bannerBuf, playerBuf } = statusLine
         ? { bannerBuf: null, playerBuf: null }
         : await fetchEntryVisuals(entry);
     const dur = LENGTH_ES[entry.length] || entry.length || '?';
     const aredl = entry.aredl_rank ? ` · **#${entry.aredl_rank} AREDL**` : '';
+    const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url);
     const details = [
         `### __${entry.level_name}__ por ${entry.level_author}`,
-        `${em('player')} **Jugador:** <@${entry.user_id}> (\`${entry.gd_username}\`)`,
+        `${em('gdprofile')} **Jugador:** <@${entry.user_id}> (\`${entry.gd_username}\`)`,
         `${em('info')} **Nivel:** \`${entry.level_id}\` · **${entry.difficulty}**${aredl}`,
         `${em('clock')} ${dur}  ·  ${em('download')} ${Number(entry.downloads || 0).toLocaleString('en-US')}  ·  ${em('like')} ${Number(entry.likes || 0).toLocaleString('en-US')}`,
-        `**Prueba:** ${formatProofLinks(entry.progress_url, entry.screenshot_url)}`,
+        !linkBtns.length ? `**Prueba:** Sin prueba` : null,
         `-# ID de solicitud: \`${entry.id}\``,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     const files = [];
     const inner = [
         { type: 10, content: `### ${em('extremedemon')} Nueva solicitud de Hardest · ${entry.isUpdate ? 'Actualización' : 'Nuevo envío'}` },
@@ -220,6 +231,8 @@ async function buildReviewPayload(entry, statusLine) {
     inner.push({ type: 14, divider: true, spacing: 1 });
     if (statusLine) {
         inner.push({ type: 10, content: statusLine });
+        if (linkBtns.length)
+            inner.push({ type: 1, components: linkBtns });
     }
     else {
         inner.push({
@@ -227,6 +240,7 @@ async function buildReviewPayload(entry, statusLine) {
             components: [
                 { type: 2, style: 3, custom_id: `hardest_approve:${entry.id}`, label: 'Aprobar' },
                 { type: 2, style: 4, custom_id: `hardest_reject:${entry.id}`, label: 'Rechazar' },
+                ...linkBtns,
             ],
         });
     }
@@ -240,11 +254,11 @@ async function buildReviewPayload(entry, statusLine) {
 async function buildApprovedAnnouncementPayload(entry) {
     const { bannerBuf, playerBuf } = await fetchEntryVisuals(entry);
     const aredl = entry.aredl_rank ? ` · **#${entry.aredl_rank} AREDL**` : '';
+    const linkBtns = proofLinkButtons(entry.progress_url, entry.screenshot_url);
     const details = [
         `### __${entry.level_name}__ por ${entry.level_author}`,
-        `${em('player')} <@${entry.user_id}> (\`${entry.gd_username}\`)`,
+        `${em('gdprofile')} <@${entry.user_id}> (\`${entry.gd_username}\`)`,
         `${em('info')} **Level ID:** \`${entry.level_id}\` · **${entry.difficulty}**${aredl}`,
-        `**Prueba:** ${formatProofLinks(entry.progress_url, entry.screenshot_url)}`,
     ].join('\n');
     const files = [];
     const inner = [
@@ -270,6 +284,10 @@ async function buildApprovedAnnouncementPayload(entry) {
             accessory: { type: 11, media: { url: gp.buildDiffIconUrl(entry) }, description: null, spoiler: false },
             components: [{ type: 10, content: details }],
         });
+    }
+    if (linkBtns.length) {
+        inner.push({ type: 14, divider: true, spacing: 1 });
+        inner.push({ type: 1, components: linkBtns });
     }
     return {
         components: [{ type: 17, accent_color: null, spoiler: false, components: inner }],
