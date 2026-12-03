@@ -5843,3 +5843,18 @@ create table if not exists gd_notify_state (
   updated_at timestamptz not null default now()
 );
 alter table gd_notify_state enable row level security;
+
+create table if not exists gd_notify_messages (
+  channel_id text not null,
+  message_id text not null,
+  guild_id   text not null,
+  kind       text not null,
+  level_id   text not null,
+  difficulty text not null,
+  stars      integer not null default 0,
+  role_id    text,
+  sent_at    timestamptz not null default now(),
+  primary key (channel_id, message_id)
+);
+create index if not exists gd_notify_messages_sent_idx on gd_notify_messages (sent_at);
+alter table gd_notify_messages enable row level security;

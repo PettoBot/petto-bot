@@ -11,6 +11,10 @@ const { guildLanguage, formatNumber } = require('../i18n') as {
 };
 
 const POLL_MS = 60_000;
+// Demon alerts are re-checked every few polls for this many hours after they were sent.
+const REFRESH_WINDOW_HOURS = 48;
+const REFRESH_EVERY_POLLS = 5;
+let pollCount = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
 
@@ -201,20 +205,20 @@ async function postToChannel(
   channelId: string,
   payload: { components: any[]; files: AttachmentBuilder[]; flags: number },
   roleId: string | null,
-): Promise<void> {
+): Promise<string | null> {
   const comps: any[] = [...payload.components];
   if (roleId) comps.unshift({ type: 10, content: `<@&${roleId}>` });
   const allowedMentions = roleId ? { roles: [roleId] } : { parse: [] };
 
   const cachedCh = client.channels?.cache?.get(channelId);
   if (cachedCh && typeof cachedCh.send === 'function') {
-    await cachedCh.send({
+    const sent = await cachedCh.send({
       components: comps,
       files: payload.files,
       flags: payload.flags,
       allowedMentions,
     });
-    return;
+    return sent?.id ? String(sent.id) : null;
   }
 
   // Fallback to Discord REST API directly so guilds hosted on worker shards receive alerts from the primary poller.
@@ -222,7 +226,7 @@ async function postToChannel(
     name: f.name || 'file.png',
     data: f.attachment as Buffer,
   }));
-  await client.rest.post(Routes.channelMessages(channelId), {
+  const posted = await client.rest.post(Routes.channelMessages(channelId), {
     body: {
       components: comps,
       flags: payload.flags,
@@ -230,7 +234,35 @@ async function postToChannel(
     },
     files: restFiles.length ? restFiles : undefined,
   });
+  return posted?.id ? String(posted.id) : null;
 }
+
+/** Edits an already sent alert in place (no new ping): replaces its components and attachments. */
+async function editChannelMessage(
+  client: any,
+  channelId: string,
+  messageId: string,
+  payload: { components: any[]; files: AttachmentBuilder[]; flags: number },
+  roleId: string | null,
+): Promise<void> {
+  const comps: any[] = [...payload.components];
+  if (roleId) comps.unshift({ type: 10, content: `<@&${roleId}>` });
+  const restFiles = payload.files.map((f) => ({
+    name: f.name || 'file.png',
+    data: f.attachment as Buffer,
+  }));
+  await client.rest.patch(Routes.channelMessage(channelId, messageId), {
+    body: {
+      components: comps,
+      flags: payload.flags,
+      allowed_mentions: { parse: [] },
+      attachments: restFiles.map((f, i) => ({ id: i, filename: f.name })),
+    },
+    files: restFiles.length ? restFiles : undefined,
+  });
+}
+
+const isDemon = (difficulty: unknown): boolean => /demon/i.test(String(difficulty ?? ''));
 
 async function sendToSubscribers(client: any, kind: GdNotifyKind, level: Record<string, any>, subs: Awaited<ReturnType<typeof gdNotifyDb.listSubscribedGuilds>>): Promise<void> {
   const needsBanner = subs.some((s) => s.showBanner);
@@ -249,9 +281,73 @@ async function sendToSubscribers(client: any, kind: GdNotifyKind, level: Record<
         showDescription: sub.showDescription,
         showButtons: sub.showButtons,
       });
-      await postToChannel(client, sub.channelId, payload, sub.roleId);
+      const messageId = await postToChannel(client, sub.channelId, payload, sub.roleId);
+      // Demons are often announced as "Hard Demon" first and re-rated shortly after: keep the message to refresh it later.
+      if (messageId && isDemon(level.difficulty)) {
+        await gdNotifyDb.trackNotification({
+          channelId: sub.channelId,
+          messageId,
+          guildId: sub.guildId,
+          kind,
+          levelId: String(level.id),
+          difficulty: String(level.difficulty),
+          stars: Number(level.stars ?? 0),
+          roleId: sub.roleId,
+        }).catch(() => {});
+      }
     } catch (err: any) {
       logger.warn(`[GP1] gdNotifier send failed (guild=${sub.guildId}, ch=${sub.channelId}, kind=${kind}): ${err?.message || err}`);
+    }
+  }
+}
+
+/** Re-checks recent demon alerts and edits them when RobTop changed the difficulty (e.g. Hard Demon -> Insane/Extreme Demon). */
+async function refreshTrackedDemons(client: any): Promise<void> {
+  await gdNotifyDb.purgeOldTracked(REFRESH_WINDOW_HOURS).catch(() => {});
+  const tracked = await gdNotifyDb.listTrackedNotifications(REFRESH_WINDOW_HOURS);
+  if (!tracked.length) return;
+
+  const freshByLevel = new Map<string, Record<string, any> | null>();
+  for (const row of tracked) {
+    if (!freshByLevel.has(row.levelId)) {
+      const found = await gp.searchGDLevels(row.levelId, { count: 1 }).catch(() => []);
+      freshByLevel.set(row.levelId, found.find((lv: any) => String(lv.id) === row.levelId) ?? null);
+    }
+  }
+
+  const bannerCache = new Map<string, { banner: Buffer | null; creator: Buffer | null }>();
+  for (const row of tracked) {
+    const level = freshByLevel.get(row.levelId);
+    if (!level) continue;
+    const changed = String(level.difficulty) !== row.difficulty || Number(level.stars ?? 0) !== row.stars;
+    if (!changed) continue;
+
+    try {
+      const cfg = await gdNotifyDb.getNotifyConfig(row.guildId);
+      const lang = await guildLanguage(row.guildId).catch(() => 'en');
+      let visuals = bannerCache.get(row.levelId);
+      if (!visuals) {
+        visuals = {
+          banner: cfg.showBanner
+            ? await gp.fetchThumbUrl(level.id).then((u) => (u && !u.endsWith('noThumb.png') ? gp.renderLevelBannerBuffer(level, u).catch(() => null) : null)).catch(() => null)
+            : null,
+          creator: cfg.showBanner ? await fetchCreatorIconBuffer(level) : null,
+        };
+        bannerCache.set(row.levelId, visuals);
+      }
+      const payload = buildNotificationPayload(row.kind, level, visuals.banner, visuals.creator, lang, {
+        showBanner: cfg.showBanner,
+        showDescription: cfg.showDescription,
+        showButtons: cfg.showButtons,
+      });
+      await editChannelMessage(client, row.channelId, row.messageId, payload, row.roleId);
+      await gdNotifyDb.updateTrackedDifficulty(row.channelId, row.messageId, String(level.difficulty), Number(level.stars ?? 0));
+      logger.info(`[GP1] gdNotifier: refreshed alert for ${level.name || level.id} (${row.difficulty} -> ${level.difficulty}) in guild ${row.guildId}.`);
+    } catch (err: any) {
+      const code = Number(err?.code ?? err?.rawError?.code);
+      // Message deleted or channel gone: stop tracking it.
+      if (code === 10008 || code === 10003 || code === 50001) await gdNotifyDb.dropTrackedNotification(row.channelId, row.messageId).catch(() => {});
+      else logger.warn(`[GP1] gdNotifier refresh failed (guild=${row.guildId}, msg=${row.messageId}): ${err?.message || err}`);
     }
   }
 }
@@ -309,6 +405,8 @@ async function pollOnce(client: any): Promise<void> {
     if (daily?.id) await dispatchKind(client, 'daily', `${daily.dweNumber || ''}:${daily.id}`, daily);
     if (weekly?.id) await dispatchKind(client, 'weekly', `${weekly.dweNumber || ''}:${weekly.id}`, weekly);
     if (ev?.id) await dispatchKind(client, 'event', `${ev.dweNumber || ''}:${ev.id}`, ev);
+    pollCount += 1;
+    if (pollCount % REFRESH_EVERY_POLLS === 0) await refreshTrackedDemons(client).catch((err: any) => logger.warn(`[GP1] gdNotifier refresh error: ${err?.message || err}`));
   } catch (err: any) {
     logger.warn(`[GP1] gdNotifier poll error: ${err?.message || err}`);
   } finally {
