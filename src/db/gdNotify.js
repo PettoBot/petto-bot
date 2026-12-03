@@ -5,6 +5,11 @@ exports.saveNotifyConfig = saveNotifyConfig;
 exports.listSubscribedGuilds = listSubscribedGuilds;
 exports.getLastState = getLastState;
 exports.setLastState = setLastState;
+exports.trackNotification = trackNotification;
+exports.listTrackedNotifications = listTrackedNotifications;
+exports.updateTrackedDifficulty = updateTrackedDifficulty;
+exports.dropTrackedNotification = dropTrackedNotification;
+exports.purgeOldTracked = purgeOldTracked;
 // i18n-ignore-file: PostgreSQL storage for Geometry Dash automatic notifications (Rated, Daily, Weekly, Event).
 // Written in TypeScript: `npm run build:ts` compiles it over src/db/gdNotify.js.
 const { getPrimaryPool } = require('./postgres');
@@ -37,6 +42,19 @@ async function ensureTables() {
       last_key   TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS gd_notify_messages (
+      channel_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      guild_id   TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      level_id   TEXT NOT NULL,
+      difficulty TEXT NOT NULL,
+      stars      INTEGER NOT NULL DEFAULT 0,
+      role_id    TEXT,
+      sent_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (channel_id, message_id)
+    );
+    CREATE INDEX IF NOT EXISTS gd_notify_messages_sent_idx ON gd_notify_messages (sent_at);
   `);
     ready = true;
 }
@@ -128,4 +146,38 @@ async function setLastState(kind, lastKey) {
     await ensureTables();
     await getPrimaryPool().query(`INSERT INTO gd_notify_state (kind, last_key, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (kind) DO UPDATE SET last_key = EXCLUDED.last_key, updated_at = NOW()`, [kind, String(lastKey)]);
+}
+/** Remembers a sent alert so its difficulty can be refreshed once RobTop finalizes the rating (Hard Demon placeholder -> real demon tier). */
+async function trackNotification(n) {
+    await ensureTables();
+    await getPrimaryPool().query(`INSERT INTO gd_notify_messages (channel_id, message_id, guild_id, kind, level_id, difficulty, stars, role_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (channel_id, message_id) DO NOTHING`, [n.channelId, n.messageId, n.guildId, n.kind, n.levelId, n.difficulty, n.stars, n.roleId]);
+}
+/** Alerts sent within the last `hours` hours that are still being watched for a difficulty change. */
+async function listTrackedNotifications(hours) {
+    await ensureTables();
+    const { rows } = await getPrimaryPool().query(`SELECT * FROM gd_notify_messages WHERE sent_at > NOW() - ($1::int * INTERVAL '1 hour') ORDER BY sent_at DESC LIMIT 200`, [hours]);
+    return rows.map((r) => ({
+        channelId: String(r.channel_id),
+        messageId: String(r.message_id),
+        guildId: String(r.guild_id),
+        kind: r.kind,
+        levelId: String(r.level_id),
+        difficulty: String(r.difficulty),
+        stars: Number(r.stars || 0),
+        roleId: r.role_id ? String(r.role_id) : null,
+    }));
+}
+async function updateTrackedDifficulty(channelId, messageId, difficulty, stars) {
+    await ensureTables();
+    await getPrimaryPool().query('UPDATE gd_notify_messages SET difficulty = $3, stars = $4 WHERE channel_id = $1 AND message_id = $2', [channelId, messageId, difficulty, stars]);
+}
+async function dropTrackedNotification(channelId, messageId) {
+    await ensureTables();
+    await getPrimaryPool().query('DELETE FROM gd_notify_messages WHERE channel_id = $1 AND message_id = $2', [channelId, messageId]);
+}
+async function purgeOldTracked(hours) {
+    await ensureTables();
+    await getPrimaryPool().query(`DELETE FROM gd_notify_messages WHERE sent_at < NOW() - ($1::int * INTERVAL '1 hour')`, [hours]);
 }
