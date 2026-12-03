@@ -210,7 +210,7 @@ module.exports = {
   'cmd.utility.economy.play.desc': 'Play a server economy game',
   'cmd.utility.economy.play.opt.game.desc': 'Choose a game',
   'cmd.utility.economy.play.opt.bet.desc': 'Your bet',
-  'cmd.utility.gd.desc': 'Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1',
+  'cmd.utility.gd.desc': 'Geometry Dash profiles, levels, global rank & daily/weekly/event - Motor GP1',
   'cmd.utility.gd.profile.desc': 'Show a Geometry Dash player profile and UHD icon kit',
   'cmd.utility.gd.profile.opt.username.desc': 'Geometry Dash username',
   'cmd.utility.gd.profile.opt.discord.desc': 'Discord member with a linked GD account',

@@ -5,7 +5,7 @@ exports.execute = execute;
 exports.handleGdButton = handleGdButton;
 exports.handleGdSelect = handleGdSelect;
 exports.handleGdModal = handleGdModal;
-// i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto — Rust WASM).
+// i18n-ignore-file: Geometry Dash full command suite powered by Motor GP1 (Geometry Petto - Rust WASM).
 // Written in TypeScript: `npm run build:ts` compiles it over src/commands/utility/gd.js.
 const discord_js_1 = require("discord.js");
 const crypto = require('node:crypto');
@@ -13,6 +13,7 @@ const gp = require('../../engines/gp');
 const gdLinks = require('../../db/gdLinks');
 const gdNotify = require('../../db/gdNotify');
 const gdNotifier = require('../../utils/gdNotifier');
+const { EMOJI } = require('../../utils/emojis');
 const { formatNumber, languageOf } = require('../../i18n');
 exports.GD_BTN_PREFIX = 'gd_btn:';
 exports.GD_SEL_PREFIX = 'gd_sel:';
@@ -244,7 +245,7 @@ async function buildProfilePayload(profile, detailed = false) {
                 ? `${em('mod')} `
                 : '';
     const rank = Number(profile.rank ?? 0);
-    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '—';
+    const rankVal = rank > 0 ? rank.toLocaleString('en-US') : '-';
     const statsLines = [
         statPair('star', profile.stars, 'moon', profile.moons),
         statPair('coin', profile.coins, 'usercoin', profile.userCoins),
@@ -423,7 +424,7 @@ async function buildTop100Payload(rows, stat, page) {
     const thumbs = await Promise.all(slice.map((p) => gp.renderThumbIconBuffer(p).catch(() => null)));
     const files = [];
     const inner = [
-        { type: 10, content: `### ${stat === 'cp' ? em('cp') : em('star')} Top 100 Leaderboard${stat === 'cp' ? ' — Creators' : ''}` },
+        { type: 10, content: `### ${stat === 'cp' ? em('cp') : em('star')} Top 100 Leaderboard${stat === 'cp' ? ' - Creators' : ''}` },
         { type: 14, divider: true, spacing: 1 },
     ];
     slice.forEach((p, i) => {
@@ -592,7 +593,7 @@ exports.registerSlash = true;
 exports.guildScoped = true;
 exports.data = new discord_js_1.SlashCommandBuilder()
     .setName('gd')
-    .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event — Motor GP1')
+    .setDescription('Geometry Dash profiles, levels, global rank & daily/weekly/event - Motor GP1')
     .addSubcommand((sub) => sub.setName('profile')
     .setDescription('Show a Geometry Dash player profile and UHD icon kit')
     .addStringOption((opt) => opt.setName('username').setDescription('Geometry Dash username').setRequired(false).setMaxLength(50))
@@ -732,8 +733,8 @@ async function execute(interaction) {
             const res = await gdNotifier.sendTestNotification(interaction.client, interaction.guildId, kind, channel?.id ?? interaction.channelId);
             await interaction.editReply({
                 content: res.ok
-                    ? `✅ Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
-                    : `❌ ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
+                    ? `${EMOJI.APPROVE} Alerta de prueba (**${kind}**: __${res.levelName}__) enviada en <#${res.channelId}>.`
+                    : `${EMOJI.DENY} ${res.reason || 'No se pudo enviar la alerta de prueba.'}`,
                 allowedMentions: { parse: [] },
             });
             return;
@@ -753,7 +754,7 @@ async function execute(interaction) {
             cfg[target.ch] = null;
             cfg[target.role] = null;
             await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
-            await interaction.editReply({ content: `✅ Alertas de **${target.label}** desactivadas.` });
+            await interaction.editReply({ content: `${EMOJI.APPROVE} Alertas de **${target.label}** desactivadas.` });
             return;
         }
         const nextChannelId = channel?.id ?? cfg[target.ch] ?? interaction.channelId;
@@ -762,7 +763,7 @@ async function execute(interaction) {
             cfg[target.role] = role.id;
         await gdNotify.saveNotifyConfig(interaction.guildId, cfg);
         await interaction.editReply({
-            content: `✅ Alertas de **${target.label}** activadas en <#${nextChannelId}>${cfg[target.role] ? ` con mención a <@&${cfg[target.role]}>` : ''}.`,
+            content: `${EMOJI.APPROVE} Alertas de **${target.label}** activadas en <#${nextChannelId}>${cfg[target.role] ? ` con mención a <@&${cfg[target.role]}>` : ''}.`,
             allowedMentions: { parse: [] },
         });
         return;
@@ -956,7 +957,7 @@ async function handleGdButton(interaction) {
         const { items } = await gp.fetchAccountCommentsPage(session.accountId, 0, { noCache: true });
         const found = items.some((c) => c.text.toUpperCase().includes(session.code.toUpperCase()));
         if (!found) {
-            await interaction.editReply(buildVerifyCard(session, '❌ Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.'));
+            await interaction.editReply(buildVerifyCard(session, `${EMOJI.DENY} Todavía no veo el código en los comentarios recientes de tu perfil. Publícalo, espera 3 segundos y vuelve a pulsar **Verificar**.`));
             return;
         }
         await gdLinks.saveLink({
@@ -971,7 +972,7 @@ async function handleGdButton(interaction) {
                     type: 17, accent_color: null, spoiler: false,
                     components: [{
                             type: 10,
-                            content: `### ✅ Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
+                            content: `### ${EMOJI.APPROVE} Cuenta vinculada\nTu cuenta de Geometry Dash **${session.gdUsername}** (\`${session.accountId}\`) quedó verificada. Ya puedes borrar el comentario de tu perfil.`,
                         }],
                 }],
             flags: discord_js_1.MessageFlags.IsComponentsV2,
