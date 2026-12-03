@@ -788,40 +788,43 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   }
 
   if (sub === 'delete') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const id = interaction.options.getString('id', true);
     const idx = cfg.entries.findIndex((e) => e.id === id);
     if (idx === -1) {
-      await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: MessageFlags.Ephemeral });
+      await interaction.editReply({ content: `${EMOJI.DENY} ${s.notFound(id)}` });
       return;
     }
     const [removed] = cfg.entries.splice(idx, 1);
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.deleted(id, removed.level_name)}`, flags: MessageFlags.Ephemeral });
+    await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.deleted(id, removed.level_name)}` });
     return;
   }
 
   if (sub === 'rankset') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const id = interaction.options.getString('id', true);
     const rank = interaction.options.getInteger('rank', true);
     const entry = cfg.entries.find((e) => e.id === id);
     if (!entry) {
-      await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: MessageFlags.Ephemeral });
+      await interaction.editReply({ content: `${EMOJI.DENY} ${s.notFound(id)}` });
       return;
     }
     entry.aredl_rank = rank;
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.rankUpdated(entry.level_name, rank)}`, flags: MessageFlags.Ephemeral });
+    await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.rankUpdated(entry.level_name, rank)}` });
     return;
   }
 
   if (sub === 'reset') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     cfg.entries = [];
     cfg.pending = {};
     await hardestDb.saveHardestConfig(guildId, cfg);
     await refreshPinnedTop(interaction.guild, cfg);
-    await interaction.reply({ content: `${EMOJI.APPROVE} ${s.resetDone}`, flags: MessageFlags.Ephemeral });
+    await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.resetDone}` });
   }
 }
 

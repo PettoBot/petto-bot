@@ -669,38 +669,41 @@ async function execute(interaction) {
         return;
     }
     if (sub === 'delete') {
+        await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         const id = interaction.options.getString('id', true);
         const idx = cfg.entries.findIndex((e) => e.id === id);
         if (idx === -1) {
-            await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: discord_js_1.MessageFlags.Ephemeral });
+            await interaction.editReply({ content: `${EMOJI.DENY} ${s.notFound(id)}` });
             return;
         }
         const [removed] = cfg.entries.splice(idx, 1);
         await hardestDb.saveHardestConfig(guildId, cfg);
         await refreshPinnedTop(interaction.guild, cfg);
-        await interaction.reply({ content: `${EMOJI.APPROVE} ${s.deleted(id, removed.level_name)}`, flags: discord_js_1.MessageFlags.Ephemeral });
+        await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.deleted(id, removed.level_name)}` });
         return;
     }
     if (sub === 'rankset') {
+        await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         const id = interaction.options.getString('id', true);
         const rank = interaction.options.getInteger('rank', true);
         const entry = cfg.entries.find((e) => e.id === id);
         if (!entry) {
-            await interaction.reply({ content: `${EMOJI.DENY} ${s.notFound(id)}`, flags: discord_js_1.MessageFlags.Ephemeral });
+            await interaction.editReply({ content: `${EMOJI.DENY} ${s.notFound(id)}` });
             return;
         }
         entry.aredl_rank = rank;
         await hardestDb.saveHardestConfig(guildId, cfg);
         await refreshPinnedTop(interaction.guild, cfg);
-        await interaction.reply({ content: `${EMOJI.APPROVE} ${s.rankUpdated(entry.level_name, rank)}`, flags: discord_js_1.MessageFlags.Ephemeral });
+        await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.rankUpdated(entry.level_name, rank)}` });
         return;
     }
     if (sub === 'reset') {
+        await interaction.deferReply({ flags: discord_js_1.MessageFlags.Ephemeral });
         cfg.entries = [];
         cfg.pending = {};
         await hardestDb.saveHardestConfig(guildId, cfg);
         await refreshPinnedTop(interaction.guild, cfg);
-        await interaction.reply({ content: `${EMOJI.APPROVE} ${s.resetDone}`, flags: discord_js_1.MessageFlags.Ephemeral });
+        await interaction.editReply({ content: `${EMOJI.APPROVE} ${s.resetDone}` });
     }
 }
 // ─── Interactive Modal & Button Handlers ─────────────────────────────────────
