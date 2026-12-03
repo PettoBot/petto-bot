@@ -22,7 +22,7 @@ stub('../src/db/modActions', {
   },
   createCase: async (row) => ({ ...row, case_number: 100 }),
 });
-stub('../src/db/jail', { getExpiredJails: async () => [], removeJailed: async () => {} });
+stub('../src/db/jail', { getExpiredJails: async () => [], removeJailed: async () => {}, clearJailExpiry: async () => {} });
 stub('../src/db/tempRoles', { getExpiredTempRoles: async () => [], removeTempRole: async () => {} });
 stub('../src/utils/jail', { unjailMember: async () => ({ ok: false }), JailError: class extends Error {} });
 stub('../src/utils/sanctionTemplates', { sanctionDM: async () => ({}) });

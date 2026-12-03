@@ -50,6 +50,12 @@ async function setJailCase(guildId, userId, caseNumber) {
   if (error) throw error;
 }
 
+/** Clears expires_at so automatic expiry stops retrying while keeping saved_role_ids intact for manual /unjail. */
+async function clearJailExpiry(guildId, userId) {
+  const { error } = await database.from('jailed_members').update({ expires_at: null }).eq('guild_id', guildId).eq('user_id', userId);
+  if (error) throw error;
+}
+
 /** Removes a jailed member; resolves to the removed row, or null when they were not jailed. */
 async function removeJailed(guildId, userId) {
   const { data, error } = await database.from('jailed_members').delete().eq('guild_id', guildId).eq('user_id', userId).select('*');
@@ -64,4 +70,4 @@ async function getExpiredJails() {
   return data ?? [];
 }
 
-module.exports = { getConfig, upsertConfig, getJailed, listJailed, addJailed, setSavedRoles, setJailCase, removeJailed, getExpiredJails };
+module.exports = { getConfig, upsertConfig, getJailed, listJailed, addJailed, setSavedRoles, setJailCase, clearJailExpiry, removeJailed, getExpiredJails };

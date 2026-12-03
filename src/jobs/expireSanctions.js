@@ -1,5 +1,5 @@
 const { getExpiredSanctions, deactivateCase, createCase } = require('../db/modActions');
-const { getExpiredJails, removeJailed } = require('../db/jail');
+const { getExpiredJails, removeJailed, clearJailExpiry } = require('../db/jail');
 const { getExpiredTempRoles, removeTempRole } = require('../db/tempRoles');
 const { unjailMember, JailError } = require('../utils/jail');
 const { sanctionDM } = require('../utils/sanctionTemplates');
@@ -135,8 +135,8 @@ async function processExpiredJails(client) {
       const attempts = (jailAttempts.get(key) ?? 0) + 1;
       if (attempts >= MAX_ATTEMPTS) {
         jailAttempts.delete(key);
-        await removeJailed(jail.guild_id, jail.user_id).catch(() => {});
-        logger.warn(`Expired jail release stopped after ${attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}): ${err?.message || err}. Removed pending jail.`);
+        await clearJailExpiry?.(jail.guild_id, jail.user_id).catch(() => {});
+        logger.warn(`Expired jail release stopped after ${attempts} attempts (user ${jail.user_id}, guild ${jail.guild_id}): ${err?.message || err}. Cleared auto-expiry and preserved saved roles for manual unjail.`);
       } else {
         jailAttempts.set(key, attempts);
         if (err instanceof JailError) logger.warn(`Jail release attempt ${attempts}/${MAX_ATTEMPTS} postponed for ${jail.user_id} in guild ${jail.guild_id}: ${err.message}`);
